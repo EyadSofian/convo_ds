@@ -1,4 +1,4 @@
-import { previewContactCsv, type Contact } from '../api/contacts.js';
+import { previewContactCsv, type AssignedContactExport, type Contact } from '../api/contacts.js';
 import { pushToast, type AppState } from '../state.js';
 import type { LiveContext } from './actions.js';
 import type { NewContactField } from './contact-profile.js';
@@ -244,12 +244,14 @@ export async function importContacts(context: LiveContext): Promise<boolean> {
   });
 }
 
-export async function exportContacts(context: LiveContext): Promise<boolean> {
+export async function exportContacts(context: LiveContext, assigned?: AssignedContactExport): Promise<boolean> {
   return forTenant(context, false, async (tenantId) => {
     context.live.busy = 'contacts:export';
     context.live.error = null;
     context.refresh();
-    const result = await context.live.contactsApi.export(tenantId);
+    const result = assigned === undefined
+      ? await context.live.contactsApi.export(tenantId)
+      : await context.live.contactsApi.export(tenantId, assigned);
     context.live.busy = null;
     if (!result.ok) {
       context.live.error = result.error;

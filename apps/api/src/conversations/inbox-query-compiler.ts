@@ -156,8 +156,12 @@ export function searchPredicate(search: string, add: (value: unknown) => string)
   return `(c.id::text = ${id} OR c.peer_identity ILIKE ${text} ESCAPE '\\' OR ${phoneSearchSql('c.peer_identity', phones)} OR EXISTS (SELECT 1 FROM contacts search_contact WHERE search_contact.id = c.contact_id AND search_contact.search_name ILIKE ${text} ESCAPE '\\') OR EXISTS (SELECT 1 FROM contact_identities search_identity WHERE search_identity.contact_id = c.contact_id AND search_identity.valid_to IS NULL AND (search_identity.external_id ILIKE ${text} ESCAPE '\\' OR ${phoneSearchSql('search_identity.external_id', phones)})))`;
 }
 
-export function readableScope(principal: Principal, add: (value: unknown) => string): string {
-  const grant = principal.grants['conversation.read'] ?? 'none';
+export function readableScope(
+  principal: Principal,
+  add: (value: unknown) => string,
+  permission: 'conversation.read' | 'contact.read' | 'contact.export' = 'conversation.read',
+): string {
+  const grant = principal.grants[permission] ?? 'none';
   if (grant === 'tenant') return 'TRUE';
   const scoped = teamOrInboxScope(principal, add);
   if (grant === 'scoped') return scoped;

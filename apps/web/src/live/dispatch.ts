@@ -67,7 +67,7 @@ import { exportAnalytics, printAnalytics } from './analytics-export.js';
 import { manageArchived, tickArchived } from './archived-actions.js';
 import { goToBroadcastStep, jumpToBroadcastStep, submitBroadcast, syncBroadcastTemplates } from './broadcast.js';
 import { clearBroadcastUpload, previewBroadcastUpload } from './broadcast-import.js';
-import { setSimpleFilter, type SimpleInboxFilter } from './inbox-query.js';
+import { assignedExportInbox, setSimpleFilter, type SimpleInboxFilter } from './inbox-query.js';
 import { changeQuickWhatsApp, checkQuickWhatsApp, openQuickWhatsAppCustomer, openQuickWhatsApp, sendQuickWhatsApp } from './quick-whatsapp-actions.js';
 import { INBOX_FILTER_CATALOGUE, INBOX_SORTS, type InboxFilter, type InboxSort } from '@convo/domain';
 import { applySavedView, retireSavedView, saveCurrentInboxView } from './saved-view-actions.js';
@@ -794,6 +794,12 @@ export const LIVE_ACTIONS: Readonly<Record<string, LiveHandler>> = {
     return true;
   },
   'live-supervisor-agent': async (context, arg) => loadSupervisorInbox(context, arg),
+  'live-supervisor-export-customers': async (context) => {
+    const agentId = context.live.supervisorAgentId;
+    const inboxId = assignedExportInbox(context.live.inboxQuery);
+    if (agentId === null || inboxId === null || context.live.busy !== null) return false;
+    return exportContacts(context, { agentId, inboxId });
+  },
   'live-supervisor-open-report': async (context, arg) => {
     // Preserve the opaque membership ID, rather than a display name, so two
     // people with the same name cannot share a report or a drill-down route.

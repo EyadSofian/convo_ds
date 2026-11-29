@@ -9,6 +9,8 @@ import { requireRow } from '../require-row.js';
 import { phoneSearchPatterns, phoneSearchSql } from '../phone-search.js';
 import { readMetadata, readMetadataBatch } from '../metadata/metadata.service.js';
 import type { CustomFieldEntry, Label } from '../metadata/metadata.service.js';
+import { readableScope } from '../conversations/inbox-query-compiler.js';
+import { requireScopedSupervisorAgent } from '../conversations/supervisor-directory.js';
 
 /**
  * Contacts: who the customer is, how we reach them, and what they agreed to.
@@ -108,6 +110,17 @@ interface RawIdentity {
   readonly external_id: string;
   readonly valid_from: Date;
   readonly valid_to: Date | null;
+}
+
+interface AssignedContactExport {
+  readonly agentId: string;
+  readonly inboxId: string | null;
+}
+
+export interface ContactCsvExport {
+  readonly filename: string;
+  readonly content: string;
+  readonly rowCount: number;
 }
 
 @Injectable()
@@ -213,11 +226,12 @@ export class ContactService {
   }
 
   /** CSV for the caller's authorized contact scope, bounded against accidental huge downloads. */
-  async exportCsv(session: AuthenticatedSession, tenantId: string): Promise<{ readonly filename: string; readonly content: string; readonly rowCount: number }> {
+  async exportCsv(session: AuthenticatedSession, tenantId: string, assigned?: AssignedContactExport): Promise<ContactCsvExport> {
     return this.authorization.withPrincipal(session, tenantId, async ({ sql, principal }) => {
       await this.authorization.requirePermission(sql, session, 'contact.export');
       const reach = reachFor(principal, 'contact.read');
       if (reach === 'none') throw denied();
+      if (assigned !== undefined) return this.exportAssignedWhatsApp(sql, principal, assigned);
       const tenantWide = principal.scopes.some((scope) => scope.type === 'tenant');
       const teams = principal.scopes.flatMap((scope) => scope.type === 'team' && scope.id !== null ? [scope.id] : []);
       const inboxes = principal.scopes.flatMap((scope) => scope.type === 'inbox' && scope.id !== null ? [scope.id] : []);
@@ -241,11 +255,37 @@ export class ContactService {
           )) ORDER BY c.created_at,c.id,i.id LIMIT 10001`,
         [reach, principal.membershipId, tenantWide, teams, inboxes],
       );
-      if (result.rows.length > 10_000) throw new ApiHttpError(413, 'contact_export_too_large', 'This export exceeds 10,000 rows. Narrow the contact scope before exporting.');
-      const csv = [['display_name','channel','connection_id','external_id'], ...result.rows.map((row) => [row.display_name,row.kind ?? '',row.scope_id ?? '',row.external_id ?? ''])]
-        .map((row) => row.map(csvCell).join(',')).join('\r\n');
-      return { filename: `contacts-${new Date().toISOString().slice(0, 10)}.csv`, content: `\uFEFF${csv}`, rowCount: result.rows.length };
+      return contactCsv('contacts', ['display_name', 'channel', 'connection_id', 'external_id'],
+        result.rows.map((row) => [row.display_name, row.kind ?? '', row.scope_id ?? '', row.external_id ?? '']));
     });
+  }
+
+  private async exportAssignedWhatsApp(sql: SqlExecutor, principal: Principal, assigned: AssignedContactExport): Promise<ContactCsvExport> {
+    await requireScopedSupervisorAgent(sql, principal, assigned.agentId);
+    const values: unknown[] = [assigned.agentId, assigned.inboxId];
+    const add = (value: unknown): string => {
+      values.push(value);
+      return `$${values.length}`;
+    };
+    const conversationScope = readableScope(principal, add);
+    const contactScope = readableScope(principal, add, 'contact.read');
+    const exportScope = readableScope(principal, add, 'contact.export');
+    const result = await sql.query<{ display_name: string; phone: string }>(
+      `SELECT DISTINCT ON (c.peer_identity)
+              coalesce(contact.display_name, '') AS display_name, c.peer_identity AS phone
+         FROM conversations c
+         JOIN channel_connections inbox ON inbox.id=c.connection_id AND inbox.kind='whatsapp'
+         LEFT JOIN contacts contact ON contact.id=c.contact_id
+        WHERE c.assignee_membership_id=$1::uuid AND ($2::uuid IS NULL OR c.connection_id=$2)
+          AND c.deleted_at IS NULL AND c.status<>'archived' AND contact.deleted_at IS NULL
+          AND c.peer_identity ~ '^[1-9][0-9]{5,14}$'
+          AND ${conversationScope} AND ${contactScope} AND ${exportScope}
+        ORDER BY c.peer_identity, contact.id IS NULL, c.last_activity_at DESC, c.id
+        LIMIT 10001`,
+      values,
+    );
+    return contactCsv('assigned-whatsapp-customers', ['display_name', 'phone_number'],
+      result.rows.map((row) => [row.display_name, `+${row.phone}`]));
   }
 
   /**
@@ -788,6 +828,12 @@ function denied(): ApiHttpError {
     'permission_denied',
     'You do not have permission to perform this action.',
   );
+}
+
+function contactCsv(name: string, header: readonly string[], rows: readonly (readonly string[])[]): ContactCsvExport {
+  if (rows.length > 10_000) throw new ApiHttpError(413, 'contact_export_too_large', 'This export exceeds 10,000 rows. Narrow the contact scope before exporting.');
+  const csv = [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
+  return { filename: `${name}-${new Date().toISOString().slice(0, 10)}.csv`, content: `\uFEFF${csv}`, rowCount: rows.length };
 }
 
 function csvCell(value: string): string {

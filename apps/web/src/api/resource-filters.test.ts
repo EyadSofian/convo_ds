@@ -71,6 +71,10 @@ describe('resource query clients', () => {
     const api = new ContactsApi(fake.value);
     await api.export('tenant');
     expect(fake.get).toHaveBeenCalledWith('/tenants/tenant/contacts/export');
+    await api.export('tenant', { agentId: 'agent', inboxId: '' });
+    expect(fake.get).toHaveBeenCalledWith('/tenants/tenant/contacts/export?agent=agent');
+    await api.export('tenant', { agentId: 'agent', inboxId: 'inbox' });
+    expect(fake.get).toHaveBeenCalledWith('/tenants/tenant/contacts/export?agent=agent&inbox=inbox');
   });
 
   it('encodes every inbox filter and omits every empty one', async () => {

@@ -2756,6 +2756,64 @@ describe('supervisor inbox lens', () => {
     expect(outsideScope.statusCode).toBe(404);
   });
 
+  it('exports only the selected agent’s authorized WhatsApp customers and deduplicates across inboxes', async () => {
+    const assignedId = await addMember(api, 'export-agent@realtime.test', 'agent', [{ type: 'inbox', id: inboxA }, { type: 'inbox', id: inboxB }]);
+    const exporterId = await addMember(api, 'export-supervisor@realtime.test', 'supervisor', [{ type: 'inbox', id: inboxA }]);
+    await withTenant(api.pool, api.tenantId, async (client) => {
+      const role = await client.query<{ id: string }>(
+        `INSERT INTO roles(tenant_id,key,name,is_builtin) VALUES($1,'scoped_csv','Scoped CSV',false) RETURNING id::text`, [api.tenantId],
+      );
+      await client.query(
+        `INSERT INTO role_permissions(tenant_id,role_id,permission_key,scope_level)
+         SELECT $1,$2,permission,'scoped' FROM unnest($3::text[]) AS permission`,
+        [api.tenantId, role.rows[0]!.id, ['conversation.read', 'contact.read', 'contact.export']],
+      );
+      await client.query('UPDATE memberships SET role_id=$2 WHERE id=$1', [exporterId, role.rows[0]!.id]);
+    });
+    const exporter = await login(api, 'export-supervisor@realtime.test', MEMBER_PASSWORD);
+    const shared = '15557000915';
+    const hidden = '15557000916';
+    const unassigned = '15557000917';
+    const seed = async (asset: string, customer: string, name: string, assigned: boolean) => {
+      await customerWrites(asset, customer, 'Test export', `wamid.export-${asset}-${customer}`);
+      const record = (await withTenant(api.pool, api.tenantId, (client) => client.query<{ id: string; contact_id: string; version: number }>(
+        `SELECT c.id::text,c.contact_id::text,c.version FROM conversations c
+           JOIN channel_connections inbox ON inbox.id=c.connection_id
+          WHERE inbox.external_asset_id=$1 AND c.peer_identity=$2`, [asset, customer],
+      ))).rows[0]!;
+      expect((await send(api, owner, 'PATCH', `/contacts/${record.contact_id}`, { displayName: name })).statusCode).toBe(200);
+      if (assigned) {
+        const assignment = await send(api, owner, 'POST', `/conversations/${record.id}/assignments`, {
+          version: record.version, assigneeMembershipId: assignedId,
+        });
+        expect(assignment.statusCode, assignment.body).toBe(200);
+      }
+    };
+    await seed(INBOX_A, shared, '=عميل تجريبي', true);
+    await seed(INBOX_B, shared, 'Same number', true);
+    await seed(INBOX_B, hidden, 'Other inbox', true);
+    await seed(INBOX_A, unassigned, 'Unassigned', false);
+
+    const path = `/contacts/export?agent=${assignedId}`;
+    const scoped = await send(api, exporter, 'GET', path);
+    expect(scoped.statusCode, scoped.body).toBe(200);
+    expect(scoped.headers['cache-control']).toBe('private, no-store');
+    expect(scoped.json().data).toMatchObject({
+      rowCount: 1, content: '\uFEFF"display_name","phone_number"\r\n"\t=عميل تجريبي","\t+15557000915"',
+    });
+    const all = await send(api, owner, 'GET', path);
+    expect(all.statusCode, all.body).toBe(200);
+    expect(all.json().data.rowCount).toBe(2);
+    expect(all.json().data.content).toContain(hidden);
+    expect(all.json().data.content).not.toContain(unassigned);
+    expect((await send(api, owner, 'GET', `${path}&inbox=${inboxA}`)).json().data.rowCount).toBe(1);
+    expect((await send(api, exporter, 'GET', `${path}&inbox=${inboxB}`)).json().data.rowCount).toBe(0);
+    expect((await send(api, exporter, 'GET', `/contacts/export?agent=${agentBMembershipId}`)).statusCode).toBe(404);
+    expect((await send(api, supervisor, 'GET', path)).statusCode).toBe(403);
+    expect((await send(api, owner, 'GET', `/contacts/export?inbox=${inboxA}`)).statusCode).toBe(400);
+    expect((await send(api, owner, 'GET', '/contacts/export?agent=bad')).statusCode).toBe(400);
+  });
+
   it('aggregates operational timing from durable episodes and actor evidence', async () => {
     expect((await send(api, agentA, 'POST', `/conversations/${conversationId}/messages`, {
       messageType: 'text', text: 'سأتابع الطلب', trafficClass: 'interactive', clientMessageId: 'supervisor-report-reply',

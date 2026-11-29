@@ -300,6 +300,26 @@ describe('automation, supervisor, label, and Inbox dispatch contracts', () => {
     expect(list).toHaveBeenCalled();
   });
 
+  it('exports the selected agent and the chosen inbox through the contact export action', async () => {
+    const { context } = active();
+    const run = LIVE_ACTIONS['live-supervisor-export-customers']!;
+    const exportCsv = vi.fn().mockResolvedValue({
+      ok: false, error: { code: 'permission_denied', message: 'Denied', details: [] },
+    });
+    Object.defineProperty(context.live, 'contactsApi', { value: { export: exportCsv } });
+    expect(await run(context, '')).toBe(false);
+    context.live.supervisorAgentId = 'agent';
+    context.live.busy = 'contacts:export';
+    expect(await run(context, '')).toBe(false);
+    context.live.busy = null;
+    context.live.inboxQuery = { ...context.live.inboxQuery, filters: [{ key: 'connection_id', operator: 'in', value: ['line-a', 'line-b'] }] };
+    expect(await run(context, '')).toBe(false);
+    expect(exportCsv).not.toHaveBeenCalled();
+    context.live.inboxQuery = { ...context.live.inboxQuery, filters: [{ key: 'connection_id', operator: 'eq', value: 'line-a' }] };
+    await run(context, '');
+    expect(exportCsv).toHaveBeenCalledWith('tenant-1', { agentId: 'agent', inboxId: 'line-a' });
+  });
+
   it('validates and normalizes label HEX through the public create action', async () => {
     const { state, context } = active();
     const createLabel = vi.fn().mockResolvedValue({ ok: true, data: { id: 'label-1' } });

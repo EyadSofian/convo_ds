@@ -1610,14 +1610,17 @@
       "get": {
         "operationId": "exportContacts",
         "summary": "Export caller-readable contacts as CSV",
-        "description": "Requires `contact.export` and returns only contacts within the caller's `contact.read` scope. The export is capped at 10,000 rows; each row contains display name and active channel identity. Formula-like cells are neutralized.",
+        "description": "Requires `contact.export` and returns only contacts within the caller's `contact.read` scope. The default CSV includes display name and active channel identity. With `agent`, the supervisor view exports display name and phone number once per assigned WhatsApp customer, limited to conversations the caller can read. Both exports are capped at 10,000 rows and neutralize formula-like cells.",
         "security": [{ "SessionCookie": [] }],
         "parameters": [
           { "$ref": "#/components/parameters/RequestId" },
-          { "$ref": "#/components/parameters/TenantId" }
+          { "$ref": "#/components/parameters/TenantId" },
+          { "name": "agent", "in": "query", "description": "Membership ID of an active agent visible to this supervisor.", "schema": { "type": "string", "format": "uuid" } },
+          { "name": "inbox", "in": "query", "description": "Optional WhatsApp inbox ID for the selected agent. Requires agent.", "schema": { "type": "string", "format": "uuid" } }
         ],
         "responses": {
           "200": { "description": "CSV content and a suggested filename.", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "type": "object", "required": ["filename", "content", "rowCount"], "properties": { "filename": { "type": "string" }, "content": { "type": "string" }, "rowCount": { "type": "integer" } } } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
           "401": { "$ref": "#/components/responses/Error" },
           "403": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
