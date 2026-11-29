@@ -15,7 +15,7 @@ describe('inbound worker profile queue', () => {
     };
     const services = new Map<unknown, unknown>([
       [ChannelNormalizationService, normalizer],
-      [ChannelDispatcherService, { reconcileReceipts: vi.fn() }],
+      [ChannelDispatcherService, { pendingReceiptTenants: vi.fn().mockResolvedValue([]), reconcileReceipts: vi.fn() }],
       [LifecycleService, { sweepDueWakes: vi.fn().mockResolvedValue(0) }],
       [RoutingService, { sweepExpiredHandoffs: vi.fn().mockResolvedValue(0) }],
     ]);

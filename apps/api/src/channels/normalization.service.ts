@@ -218,6 +218,7 @@ export class ChannelNormalizationService {
       let projected = 0;
       let alreadyProjected = 0;
       let failed = 0;
+      let receiptsPending = false;
       for (const row of queued.rows) {
         if (row.normalized === null || row.connection_id === null) {
           // Queued but unreadable from here. Left in the queue with its attempt
@@ -237,6 +238,7 @@ export class ChannelNormalizationService {
           alreadyProjected += 1;
         } else {
           projected += 1;
+          receiptsPending ||= inserted.row.kind === 'delivery_status' || inserted.row.kind === 'read_status';
           // The inbox side of the same transaction: a conversation exists, it
           // knows a customer is waiting, and the feed says so. All three commit
           // with the normalized event or none of them do (DEL-07).
@@ -249,6 +251,15 @@ export class ChannelNormalizationService {
         // Done means gone. A completed row left in the queue is a row some
         // future worker will try again.
         await sql.query('DELETE FROM channel_event_queue WHERE event_id = $1', [row.event_id]);
+      }
+      if (receiptsPending) {
+        // Commit the wakeup with the receipts. Refreshing its revision prevents
+        // a concurrent fold from clearing work that arrived after its snapshot.
+        await sql.query(
+          `INSERT INTO delivery_receipt_work (tenant_id) VALUES ($1)
+           ON CONFLICT (tenant_id) DO UPDATE SET revision=EXCLUDED.revision`,
+          [tenantId],
+        );
       }
       return { claimed: queued.rows.length, projected, alreadyProjected, failed };
     });

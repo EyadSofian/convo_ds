@@ -600,13 +600,13 @@ describe('reading and replying', () => {
     expect((outbound as HTMLElement).querySelector('.msg__delivery')?.getAttribute('title')).toContain('إيصالات متعارضة');
   });
 
-  it('says the provider accepted a message for as long as no receipt has followed', async () => {
+  it('waits for delivery confirmation after WhatsApp accepts a message', async () => {
     const api = claimedApi().on(
       `GET /tenants/${TENANT}/conversations/${CONVERSATION}/messages`,
       page([message({ id: 'm-3', direction: 'out', text: 'تم', command_state: 'provider_accepted', delivery_state: null })]),
     );
     const { root } = await open(api, `#/inbox/${CONVERSATION}`);
-    expect(text(root.querySelector('.msg--out') as HTMLElement)).toContain('قبلها المزوّد');
+    expect(text(root.querySelector('.msg--out') as HTMLElement)).toContain('بانتظار تأكيد التسليم');
   });
 
   it('says plainly when the provider gave up on a message it had accepted', async () => {

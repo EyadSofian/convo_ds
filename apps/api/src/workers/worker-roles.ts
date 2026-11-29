@@ -82,11 +82,8 @@ async function inboundTick(context: WorkerContext): Promise<WorkerTick> {
   for (const tenantId of tenants) {
     const result = await normalizer.drain(tenantId, context.concurrency * 10);
     handled += result.claimed;
-    // A delivery receipt is an inbound event like any other, and folding it onto
-    // the message it belongs to is that event's effect. It happens here rather
-    // than on the outbound tick because the outbound tick only visits companies
-    // with something to *send*: a company whose queue is empty would otherwise
-    // never see its delivery ticks arrive.
+  }
+  for (const tenantId of await dispatcher.pendingReceiptTenants()) {
     handled += await dispatcher.reconcileReceipts(tenantId);
   }
   for (const tenantId of await normalizer.pendingProfileTenants()) {
