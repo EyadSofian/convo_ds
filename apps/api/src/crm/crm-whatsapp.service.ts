@@ -15,6 +15,7 @@ import { ConversationService } from '../conversations/conversation.service.js';
 import { ApiHttpError } from '../http-error.js';
 import { requireRow } from '../require-row.js';
 import { API_CONFIG, API_POOL } from '../tokens.js';
+import { parseWebhookUrl, webhookSigningSecret } from './crm-webhook-target.js';
 
 export interface CrmSender {
   readonly id: string;
@@ -24,10 +25,10 @@ export interface CrmSender {
   readonly sendReady: boolean;
 }
 
-interface CrmContext {
+export interface CrmContext {
   readonly sql: SqlExecutor;
   readonly principal: Principal;
-  readonly key: { readonly id: string; readonly connection_ids: readonly string[] };
+  readonly key: { readonly id: string; readonly connection_ids: readonly string[]; readonly inbox_enabled: boolean };
   readonly tenantId: string;
 }
 
@@ -46,20 +47,22 @@ export interface CrmKey {
   readonly created_at: Date;
   readonly expires_at: Date | null;
   readonly revoked_at: Date | null;
+  readonly inbox_enabled: boolean;
+  readonly webhook_url: string | null;
 }
 
-const KEY_COLUMNS = 'id::text,label,connection_ids,created_at,expires_at,revoked_at';
+const KEY_COLUMNS = 'id::text,label,connection_ids,created_at,expires_at,revoked_at,inbox_enabled,webhook_url';
 
-function object(body: unknown): Record<string, unknown> {
+export function object(body: unknown): Record<string, unknown> {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) throw invalid('Provide a JSON object.');
   return body as Record<string, unknown>;
 }
 
-function invalid(message: string): ApiHttpError {
+export function invalid(message: string): ApiHttpError {
   return new ApiHttpError(400, 'invalid_input', message);
 }
 
-function notFound(): ApiHttpError {
+export function notFound(): ApiHttpError {
   return new ApiHttpError(404, 'resource_not_found', 'The requested resource does not exist in this integration.');
 }
 
@@ -67,7 +70,7 @@ function badKey(): ApiHttpError {
   return new ApiHttpError(401, 'crm_key_invalid', 'Provide an active CRM integration key.');
 }
 
-function uuid(value: unknown, field: string): string {
+export function uuid(value: unknown, field: string): string {
   if (typeof value !== 'string' || !UUID.test(value)) throw invalid(`Provide a valid ${field} UUID.`);
   return value.toLowerCase();
 }
@@ -98,21 +101,26 @@ export class CrmWhatsAppService {
       throw invalid('Provide a label and between 1 and 50 WhatsApp senders.');
     }
     const ids = [...new Set(connections.map((id: unknown) => uuid(id, 'connectionId')))];
+    if (input['inboxEnabled'] !== undefined && typeof input['inboxEnabled'] !== 'boolean') throw invalid('Inbox access must be a boolean.');
+    const inboxEnabled = input['inboxEnabled'] === true;
+    const webhook = input['webhookUrl'] === undefined ? null : parseWebhookUrl(input['webhookUrl']);
+    if (webhook !== null && !inboxEnabled) throw invalid('Enable Inbox access to configure an inbound webhook.');
     return this.authorization.authorized(session, tenantId, 'api_key.manage', async ({ sql, principal }) => {
       const allowed = await senders(sql, principal);
-      if (ids.some((id) => !allowed.some((sender) => sender.id === id))) throw notFound();
+      if (ids.some((id) => !allowed.some((sender) => sender.id === id)
+          || (inboxEnabled && !authorize(principal, 'conversation.read', { inboxId: id }).allowed))) throw notFound();
       await sql.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`crm-keys:${tenantId}`]);
       const capacity = await sql.query('SELECT 1 FROM crm_whatsapp_keys WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now()) OFFSET 49 LIMIT 1');
       if (capacity.rows.length > 0) throw new ApiHttpError(409, 'crm_key_limit', 'Revoke a key before creating another.');
       const token = 'convo_crm_' + randomBytes(32).toString('base64url');
       const inserted = await sql.query<CrmKey>(
-        `INSERT INTO crm_whatsapp_keys (tenant_id,created_by,label,token_hash,connection_ids)
-         VALUES ($1,$2,$3,$4,$5) RETURNING ${KEY_COLUMNS}`,
-        [tenantId, principal.membershipId, label, this.fingerprint(token), ids],
+        `INSERT INTO crm_whatsapp_keys (tenant_id,created_by,label,token_hash,connection_ids,inbox_enabled,webhook_url)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING ${KEY_COLUMNS}`,
+        [tenantId, principal.membershipId, label, this.fingerprint(token), ids, inboxEnabled, webhook],
       );
       const key = requireRow(inserted.rows, 'CRM key was not created');
-      await recordKeyChange(sql, tenantId, principal.membershipId, session.email, key.id, 'created', { connectionIds: ids });
-      return { key, token };
+      await recordKeyChange(sql, tenantId, principal.membershipId, session.email, key.id, 'created', { connectionIds: ids, inboxEnabled, webhookConfigured: webhook !== null });
+      return { key, token, ...(webhook === null ? {} : { webhookSecret: webhookSigningSecret(this.config.secrets.authHash, key.id) }) };
     });
   }
 
@@ -188,15 +196,8 @@ export class CrmWhatsAppService {
       Object.entries(template.parameters).sort(([left], [right]) => left.localeCompare(right)),
     ])).digest('hex');
     const { sql, tenantId, principal } = context;
-    await sql.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`crm-send:${context.key.id}:${clientId}`]);
-    const previous = (await sql.query<{ message_id: string; request_hash: string }>(
-      'SELECT message_id::text,request_hash FROM crm_whatsapp_sends WHERE key_id=$1 AND client_message_id=$2',
-      [context.key.id, clientId],
-    )).rows[0];
-    if (previous !== undefined) {
-      if (previous.request_hash !== fingerprint) throw new ApiHttpError(409, 'idempotency_key_conflict', 'This clientMessageId already identifies a different request.');
-      return this.status(context, previous.message_id);
-    }
+    const previous = await this.existingMessage(context, clientId, fingerprint);
+    if (previous !== null) return this.status(context, previous);
     if (!connection.sendReady) throw new ApiHttpError(409, 'channel_not_ready', 'Verify the WhatsApp credential and subscribe to messages in Channels.');
 
     const beforeLock = await this.lookup(context, input);
@@ -213,7 +214,7 @@ export class CrmWhatsAppService {
       id: conversation.id, contact_id: conversation.contactId,
     });
     const message = await this.outbound.queueAuthorized(sql, principal, tenantId, connection.id, {
-      ...parsed.value, peerIdentity: peer, clientMessageId: `crm:${context.key.id}:${createHash('sha256').update(clientId).digest('hex')}`,
+      ...parsed.value, peerIdentity: peer, clientMessageId: crmClientId(context.key.id, clientId),
     }, conversation.id, false);
     await sql.query(`INSERT INTO crm_whatsapp_sends
       (tenant_id,key_id,client_message_id,request_hash,message_id,contact_id,opt_in_reference)
@@ -221,9 +222,21 @@ export class CrmWhatsAppService {
     return this.status(context, message.id);
   }
 
+  async existingMessage(context: CrmContext, clientId: string, fingerprint: string): Promise<string | null> {
+    const { sql, key } = context;
+    await sql.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`crm-send:${key.id}:${clientId}`]);
+    const previous = (await sql.query<{ message_id: string; request_hash: string }>(
+      'SELECT message_id::text,request_hash FROM crm_whatsapp_sends WHERE key_id=$1 AND client_message_id=$2',
+      [key.id, clientId],
+    )).rows[0];
+    if (previous === undefined) return null;
+    if (previous.request_hash !== fingerprint) throw new ApiHttpError(409, 'idempotency_key_conflict', 'This clientMessageId already identifies a different request.');
+    return previous.message_id;
+  }
+
   async status(context: CrmContext, messageId: string) {
     const message = (await context.sql.query<{
-      id: string; clientMessageId: string; connectionId: string; contactId: string; conversationId: string;
+      id: string; clientMessageId: string; connectionId: string; contactId: string | null; conversationId: string;
       conversationStatus: string; commandState: string; stateReason: string | null;
       deliveryState: string | null; deliveryAnomaly: string | null; providerMessageId: string | null;
       queuedAt: Date; settledAt: Date | null;
@@ -249,8 +262,8 @@ export class CrmWhatsAppService {
     if (token === undefined || !UUID.test(tenantId)) throw badKey();
     return withTenant(this.pool, tenantId, async (client) => {
       const sql = asExecutor(client);
-      const key = (await sql.query<{ id: string; created_by: string; connection_ids: string[] }>(
-        `SELECT k.id::text,k.created_by::text,k.connection_ids FROM crm_whatsapp_keys k
+      const key = (await sql.query<CrmContext['key'] & { created_by: string }>(
+        `SELECT k.id::text,k.created_by::text,k.connection_ids,k.inbox_enabled FROM crm_whatsapp_keys k
          JOIN memberships m ON m.id=k.created_by AND m.status='active'
          JOIN users u ON u.id=m.user_id AND u.status='active'
          WHERE k.token_hash=$1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at>now())
@@ -273,6 +286,10 @@ export class CrmWhatsAppService {
     if (sender === undefined) throw notFound();
     return sender;
   }
+}
+
+export function crmClientId(keyId: string, clientId: string): string {
+  return `crm:${keyId}:${createHash('sha256').update(clientId).digest('hex')}`;
 }
 
 async function senders(sql: SqlExecutor, principal: Principal, ids: readonly string[] | null = null): Promise<CrmSender[]> {

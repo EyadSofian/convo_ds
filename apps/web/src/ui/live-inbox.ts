@@ -348,6 +348,10 @@ function supervisorBanner(state: AppState, live: LiveState): Child {
     ]),
     h('div', { class: 'inbox-supervisor-banner__actions' }, [
       button({ label: t(state, 'فتح تقرير الوكيل', 'Open agent report'), act: 'live-supervisor-open-report', arg: agentId, variant: 'ghost', small: true }),
+      hasPermission(live, 'conversation.assign') ? button({
+        label: t(state, 'نقل المحادثات', 'Move conversations'), act: 'live-supervisor-bulk-open', variant: 'ghost', small: true,
+        disabled: live.busy !== null || exportInbox === null,
+      }) : null,
       hasPermission(live, 'contact.export') && hasPermission(live, 'contact.read') ? button({
         label: t(state, 'تصدير عملاء واتساب CSV', 'Export WhatsApp customers CSV'),
         title: exportInbox === null

@@ -1,4 +1,5 @@
 import type { Lang } from './format';
+import type { BulkAssignmentPreview, BulkAssignmentScope } from './api/conversations.js';
 import {
   disconnectedApi,
   disconnectedChannelsApi,
@@ -73,6 +74,7 @@ export interface AppState {
   route: Route;
   openMenu: string | null;
   dialog: DialogState | null;
+  bulkAssignmentPreview: { readonly scope: BulkAssignmentScope; readonly preview: BulkAssignmentPreview } | null;
   dialogForm: Record<string, string>;
   /** Field-level problems found before a request was sent, keyed like `dialogForm`. */
   formErrors: Record<string, string>;
@@ -198,6 +200,7 @@ export function createState(
     route: DEFAULT_ROUTE,
     openMenu: null,
     dialog: null,
+    bulkAssignmentPreview: null,
     dialogForm: {},
     formErrors: {},
     passwordVisible: false,

@@ -317,6 +317,13 @@ export class ChannelNormalizationService {
         text: inbound.text,
       },
     });
+    await sql.query(
+      `INSERT INTO crm_whatsapp_webhook_queue (tenant_id,key_id,event_id)
+       SELECT $1,k.id,$3 FROM crm_whatsapp_keys k
+        WHERE k.tenant_id=$1 AND k.inbox_enabled AND k.webhook_url IS NOT NULL AND k.revoked_at IS NULL
+          AND (k.expires_at IS NULL OR k.expires_at>now()) AND $2::uuid=ANY(k.connection_ids)
+       ON CONFLICT DO NOTHING`, [tenantId, connectionId, inboundEventId],
+    );
   }
 
   /**

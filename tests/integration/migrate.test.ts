@@ -127,6 +127,7 @@ describe('migrate', () => {
       'crm_whatsapp_sends',
       'custom_fields',
       'delivery_receipt_work',
+      'crm_whatsapp_webhook_queue',
       'email_deliveries',
       'idempotency_records',
       'inbound_events',

@@ -2,7 +2,7 @@ import { h } from '../dom.js';
 import { dateFormat } from '../format.js';
 import type { AppState } from '../state.js';
 import { t } from './copy.js';
-import { badge, button, dialogShell, errorState, field, inlineError, panel, skeleton, textInput } from './parts.js';
+import { badge, button, dialogShell, errorState, field, inlineError, panel, selectControl, skeleton, textInput } from './parts.js';
 
 export function crmPanel(state: AppState): HTMLElement {
   const resource = state.live.crmSettings;
@@ -33,6 +33,8 @@ export function crmPanel(state: AppState): HTMLElement {
                   ? t(state, 'بدون تاريخ انتهاء', 'No expiration')
                   : t(state, 'ينتهي في ', 'Expires ') + dateFormat(state.lang, { dateStyle: 'medium' }).format(new Date(key.expires_at)),
                 ' · ', settings.senders.filter((sender) => key.connection_ids.includes(sender.id)).map((sender) => sender.displayName).join(', '),
+                key.inbox_enabled === true ? t(state, ' · وصول للـInbox', ' · Inbox access') : null,
+                key.webhook_url ? t(state, ' · Webhook وارد', ' · Inbound webhook') : null,
               ]),
             ]),
             button({ label: t(state, 'إلغاء المفتاح', 'Revoke key'), act: 'dialog', arg: `crm-revoke:${key.id}`, variant: 'danger', small: true }),
@@ -50,10 +52,13 @@ export function crmPanel(state: AppState): HTMLElement {
 export function crmDialog(state: AppState, kind: string, id: string): HTMLElement {
   const close = button({ label: t(state, 'إغلاق', 'Close'), act: 'close-dialog', variant: 'ghost' });
   const token = state.dialogForm['crmToken'];
+  const secret = state.dialogForm['crmWebhookSecret'];
   if (token !== undefined) {
     return dialogShell(state, t(state, 'مفتاح الربط', 'Integration key'), [
       h('p', {}, [t(state, 'انسخ المفتاح الآن واحفظه في خادم الـ CRM. يظهر مرة واحدة فقط.', 'Copy this key now and store it on your CRM server. It is shown only once.')]),
       h('input', { class: 'input', readonly: true, dir: 'ltr', value: token, 'aria-label': t(state, 'مفتاح الربط', 'Integration key') }),
+      secret === undefined ? null : field(t(state, 'سر توقيع الـWebhook', 'Webhook signing secret'),
+        h('input', { class: 'input', readonly: true, dir: 'ltr', value: secret, 'aria-label': t(state, 'سر توقيع الـWebhook', 'Webhook signing secret') })),
     ], [close]);
   }
   if (kind === 'crm-revoke') {
@@ -69,6 +74,7 @@ export function crmDialog(state: AppState, kind: string, id: string): HTMLElemen
   }
   const senders = state.live.crmSettings.status === 'ready' ? state.live.crmSettings.value.senders : [];
   const label = state.dialogForm['crmLabel'] ?? '';
+  const inboxEnabled = state.dialogForm['crmInboxEnabled'] === 'yes';
   return dialogShell(state, t(state, 'إنشاء مفتاح ربط', 'Create integration key'), [
     field(t(state, 'اسم المفتاح', 'Key name'), textInput('crmLabel', label, 'CRM production', { act: 'form-toggle' })),
     h('fieldset', { class: 'stack stack--sm' }, [
@@ -78,6 +84,15 @@ export function crmDialog(state: AppState, kind: string, id: string): HTMLElemen
         h('span', {}, [sender.displayName, ' · ', sender.displayPhoneNumber ?? sender.phoneNumberId]),
       ])),
     ]),
+    field(t(state, 'صلاحية مفتاح الـCRM', 'CRM key access'), selectControl({
+      act: 'form-toggle', form: 'crmInboxEnabled', value: inboxEnabled ? 'yes' : '',
+      options: [
+        { value: '', label: t(state, 'إرسال القوالب', 'Send templates') },
+        { value: 'yes', label: t(state, 'إرسال القوالب وقراءة المحادثات والرد', 'Templates, conversation history and replies') },
+      ],
+    })),
+    inboxEnabled ? field(t(state, 'رابط الـWebhook الوارد (اختياري)', 'Inbound webhook URL (optional)'),
+      textInput('crmWebhookUrl', state.dialogForm['crmWebhookUrl'] ?? '', 'https://crm.example.com/webhooks/omni')) : null,
     h('p', { class: 'muted' }, [t(state, 'المفتاح بدون تاريخ انتهاء. يمكنك إلغاؤه في أي وقت.', 'The key has no expiration date. You can revoke it anytime.')]),
     inlineError(state, state.live.error),
   ], [close, button({

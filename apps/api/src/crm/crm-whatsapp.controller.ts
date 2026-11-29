@@ -1,8 +1,10 @@
-import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Post, Query, Req } from '@nestjs/common';
-import type { FastifyRequest } from 'fastify';
+import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Post, Query, Req, Res } from '@nestjs/common';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import { AuthRateLimiter } from '../auth/auth-rate-limiter.js';
 import { AuthService } from '../auth/auth.service.js';
 import { ApiHttpError } from '../http-error.js';
+import { parseChatAttachment } from '../channels/chat-attachment-input.js';
+import { CrmInboxService } from './crm-inbox.service.js';
 import { CrmWhatsAppService, type CrmKey, type CrmSender, type CrmTarget } from './crm-whatsapp.service.js';
 
 @Controller('tenants/:tenantId/crm/whatsapp')
@@ -11,6 +13,7 @@ export class CrmWhatsAppController {
     @Inject(AuthService) private readonly auth: AuthService,
     @Inject(CrmWhatsAppService) private readonly crm: CrmWhatsAppService,
     @Inject(AuthRateLimiter) private readonly limiter: AuthRateLimiter,
+    @Inject(CrmInboxService) private readonly inbox: CrmInboxService,
   ) {}
 
   @Get('settings')
@@ -78,6 +81,55 @@ export class CrmWhatsAppController {
     await this.rateLimit(request);
     const data = await this.crm.withKey(tenant, request.headers.authorization, (context) => this.crm.status(context, id));
     return { data, request_id: request.id };
+  }
+
+  @Get('conversations')
+  @Header('Cache-Control', 'no-store')
+  async conversations(@Param('tenantId') tenant: string, @Query('connectionId') connection: string | undefined,
+    @Query('cursor') cursor: string | undefined, @Req() request: FastifyRequest) {
+    await this.rateLimit(request);
+    const data = await this.crm.withKey(tenant, request.headers.authorization, (context) => this.inbox.list(context, connection, cursor));
+    return { data, request_id: request.id };
+  }
+
+  @Get('conversations/:conversationId/messages')
+  @Header('Cache-Control', 'no-store')
+  async transcript(@Param('tenantId') tenant: string, @Param('conversationId') id: string,
+    @Query('cursor') cursor: string | undefined, @Req() request: FastifyRequest) {
+    await this.rateLimit(request);
+    const data = await this.crm.withKey(tenant, request.headers.authorization, (context) => this.inbox.transcript(context, id, cursor));
+    return { data, request_id: request.id };
+  }
+
+  @Post('conversations/:conversationId/messages')
+  @HttpCode(202)
+  @Header('Cache-Control', 'no-store')
+  async replyText(@Param('tenantId') tenant: string, @Param('conversationId') id: string, @Body() body: unknown, @Req() request: FastifyRequest) {
+    await this.rateLimit(request);
+    const data = await this.crm.withKey(tenant, request.headers.authorization, (context) => this.inbox.replyText(context, id, body));
+    return { data, request_id: request.id };
+  }
+
+  @Post('conversations/:conversationId/attachments')
+  @HttpCode(202)
+  @Header('Cache-Control', 'no-store')
+  async replyMedia(@Param('tenantId') tenant: string, @Param('conversationId') id: string, @Body() body: unknown, @Req() request: FastifyRequest) {
+    await this.rateLimit(request);
+    const data = await this.crm.withKey(tenant, request.headers.authorization, (context) => this.inbox.replyMedia(
+      context, id, request.headers['idempotency-key'],
+      parseChatAttachment(body, request.headers['x-convo-file-type'], request.headers['x-convo-file-name']),
+    ));
+    return { data, request_id: request.id };
+  }
+
+  @Get('conversations/:conversationId/messages/:messageId/attachments/:source/:index')
+  async download(@Param('tenantId') tenant: string, @Param('conversationId') id: string, @Param('messageId') messageId: string,
+    @Param('source') source: string, @Param('index') index: string, @Req() request: FastifyRequest, @Res() reply: FastifyReply): Promise<void> {
+    await this.rateLimit(request);
+    const media = await this.crm.withKey(tenant, request.headers.authorization, (context) => this.inbox.download(context, id, messageId, index, source));
+    await reply.header('cache-control', 'private, no-store').header('x-content-type-options', 'nosniff')
+      .header('content-disposition', 'attachment').header('x-omni-media-type', media.mimeType)
+      .type('application/octet-stream').send(media.data);
   }
 
   private async rateLimit(request: FastifyRequest): Promise<void> {

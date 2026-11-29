@@ -28,6 +28,18 @@ export interface InboxLine {
   readonly assetSuffix: string;
 }
 
+export interface BulkAssignmentScope {
+  readonly source: string;
+  readonly target: string | null;
+  readonly inbox: string | null;
+}
+
+export interface BulkAssignmentPreview {
+  readonly eligible: number;
+  readonly incompatible: number;
+  readonly items: readonly { readonly id: string; readonly version: number }[];
+}
+
 export interface QueueCard {
   readonly readable?: boolean;
   readonly id: string;
@@ -265,6 +277,14 @@ export class ConversationsApi {
 
   supervisorWorkload(tenantId: string, agentMembershipId: string): Promise<ApiResult<SupervisorWorkload>> {
     return this.client.get(`/tenants/${tenantId}/supervisor/workload?agent=${encodeURIComponent(agentMembershipId)}`);
+  }
+
+  previewBulkAssignment(tenantId: string, scope: BulkAssignmentScope): Promise<ApiResult<BulkAssignmentPreview>> {
+    return this.client.post(`/tenants/${tenantId}/supervisor/assignments/preview`, { body: scope });
+  }
+
+  applyBulkAssignment(tenantId: string, scope: BulkAssignmentScope, items: BulkAssignmentPreview['items']): Promise<ApiResult<{ moved: number }>> {
+    return this.client.post(`/tenants/${tenantId}/supervisor/assignments`, { body: { ...scope, items } });
   }
 
   async supervisorList(tenantId: string, agentMembershipId: string, inboxQuery: InboxQuery): Promise<ApiResult<ConversationPage>> {

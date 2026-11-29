@@ -11,6 +11,7 @@ import { CampaignReportExportService } from '../campaigns/report-export.service.
 import { AutomationRunnerService } from '../automations/automation-runner.service.js';
 import { EmailOutboxService } from '../email/email-outbox.service.js';
 import { PushOutboxService } from '../notifications/push-outbox.service.js';
+import { CrmWebhookService } from '../crm/crm-webhook.service.js';
 import type { WorkerTick } from './worker-loop.js';
 
 /**
@@ -190,8 +191,9 @@ async function integrationTick(context: WorkerContext): Promise<WorkerTick> {
   // transport this installation has not been given (ADR-0004).
   const relay = context.app.get(BrokerRelayService);
   const relayed = await relay.drain(context.concurrency * 10);
+  const callbacks = await context.app.get(CrmWebhookService).drain(Math.min(context.concurrency, 5));
 
-  return { handled: delivered.claimed + pushed + relayed.claimed };
+  return { handled: delivered.claimed + pushed + relayed.claimed + callbacks };
 }
 
 /**

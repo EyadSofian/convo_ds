@@ -2814,6 +2814,34 @@ describe('supervisor inbox lens', () => {
     expect((await send(api, owner, 'GET', '/contacts/export?agent=bad')).statusCode).toBe(400);
   });
 
+  it('previews, fences and applies bulk reassignment and unassignment', async () => {
+    const source = await addMember(api, 'bulk-source@realtime.test', 'agent', [{ type: 'inbox', id: inboxA }]);
+    const customer = '15557000918';
+    await customerWrites(INBOX_A, customer, 'Test reassignment', 'wamid.bulk-assignment');
+    const { id, version } = (await withTenant(api.pool, api.tenantId, (sql) =>
+      sql.query<{id:string;version:number}>('SELECT id::text,version FROM conversations WHERE peer_identity=$1', [customer]),
+    )).rows[0]!;
+    expect((await send(api, owner, 'POST', `/conversations/${id}/assignments`, { version, assigneeMembershipId: source })).statusCode).toBe(200);
+    const base = '/supervisor/assignments';
+    const scope = { source, target: agentBMembershipId, inbox: inboxA };
+    const preview = (input: typeof scope | { source: string; target: null; inbox: string }) => send(api, supervisor, 'POST', base + '/preview', input);
+    expect((await preview(scope)).json().data).toMatchObject({ eligible: 0, incompatible: 1 });
+    expect((await send(api, agentA, 'POST', base + '/preview', scope)).statusCode).toBe(403);
+    const transfer = { ...scope, target: agentAMembershipId };
+    const checked = await preview(transfer);
+    expect(checked.statusCode, checked.body).toBe(200);
+    const items = checked.json().data.items as { id: string; version: number }[];
+    expect(items).toEqual([{ id, version: version + 1 }]);
+    expect((await send(api, supervisor, 'POST', base, { ...transfer, items: [{ id, version }] })).statusCode).toBe(409);
+    expect((await send(api, supervisor, 'POST', base, { ...transfer, items })).json().data).toMatchObject({ moved: 1 });
+    const assigned = await send(api, owner, 'GET', `/conversations/${id}`);
+    expect(assigned.json().data.assigneeMembershipId).toBe(agentAMembershipId);
+    const release = { source: agentAMembershipId, target: null, inbox: inboxA };
+    const releaseItems = (await preview(release)).json().data.items as { id: string; version: number }[];
+    expect((await send(api, supervisor, 'POST', base, { ...release, items: releaseItems.filter((row) => row.id === id) })).json().data).toMatchObject({ moved: 1 });
+    expect((await send(api, owner, 'GET', `/conversations/${id}`)).json().data.assigneeMembershipId).toBeNull();
+  });
+
   it('aggregates operational timing from durable episodes and actor evidence', async () => {
     expect((await send(api, agentA, 'POST', `/conversations/${conversationId}/messages`, {
       messageType: 'text', text: 'سأتابع الطلب', trafficClass: 'interactive', clientMessageId: 'supervisor-report-reply',

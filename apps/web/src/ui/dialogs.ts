@@ -18,6 +18,7 @@ import { audienceSection } from './campaign-audience';
 import { contactCreateDialog } from './contact-create-dialog';
 import { inboxAccessFields } from './inbox-access.js';
 import { renderAdminDialog } from './admin-dialogs';
+import { currentBulkPreview } from '../live/bulk-assignment.js';
 import { quickReplyDeleteDialog, quickReplyDialog } from './quick-replies-panel.js';
 
 function closeButton(state: AppState): HTMLElement {
@@ -43,6 +44,7 @@ export function renderDialog(state: AppState): HTMLElement | null {
   if (dialog.kind === 'contact-create') return contactCreateDialog(state);
   if (dialog.kind === 'invite') return invite(state);
   if (dialog.kind === 'crm-key' || dialog.kind === 'crm-revoke') return crmDialog(state, dialog.kind, dialog.arg);
+  if (dialog.kind === 'bulk-assignment') return bulkAssignmentDialog(state, dialog.arg);
   if (dialog.kind === 'change-password') return changePasswordDialog(state);
   if (dialog.kind === 'ownership-offer') return ownershipOffer(state, dialog.arg);
   if (dialog.kind === 'saved-inbox-view') return savedInboxView(state, dialog.arg);
@@ -64,6 +66,39 @@ export function renderDialog(state: AppState): HTMLElement | null {
     [h('p', {}, [t(state, 'لا يوجد محتوى لهذه النافذة.', 'There is nothing to show here.')])],
     [closeButton(state)],
   );
+}
+
+function bulkAssignmentDialog(state: AppState, source: string): HTMLElement {
+  const current = currentBulkPreview(state);
+  const preview = current?.preview;
+  const value = state.dialogForm['bulkAssignmentTarget'] ?? '';
+  const agents = state.live.supervisorAgents.status === 'ready' ? state.live.supervisorAgents.value : [];
+  const name = agents.find((agent) => agent.membershipId === source)?.name;
+  const busy = state.live.busy;
+  return dialogShell(state, t(state, 'نقل المحادثات المسندة', 'Move assigned conversations'), [
+    name === undefined ? null : h('p', {}, [t(state, `الموظف الحالي ${name}`, `Current assignee ${name}`)]),
+    h('p', { class: 'muted' }, [t(state, 'ينقل المحادثات النشطة ضمن الإنبوكس المحدد. لو مفيش إنبوكس محدد، يشمل الإنبوكسات المتاحة لك.', 'Move active conversations within the selected inbox, or across your available inboxes if none is selected.')]),
+    field(t(state, 'الوجهة', 'Destination'), selectControl({
+      act: 'form-toggle', form: 'bulkAssignmentTarget', value,
+      options: [
+        { value: '', label: t(state, 'اختار الوجهة', 'Choose a destination') },
+        { value: 'unassigned', label: t(state, 'بدون مسؤول (Unassigned)', 'Unassigned') },
+        ...agents.filter((agent) => agent.membershipId !== source).map((agent) => ({ value: agent.membershipId, label: agent.name })),
+      ],
+    })),
+    preview === undefined ? null : h('div', { class: 'stack stack--sm', role: 'status' }, [
+      h('p', {}, [t(state, `الدفعة دي هتنقل ${preview.items.length} من ${preview.eligible} محادثة متاحة للنقل.`, `This batch moves ${preview.items.length} of ${preview.eligible} eligible conversations.`)]),
+      preview.incompatible === 0 ? null : h('p', {}, [t(state,
+        `${preview.incompatible} محادثة خارج صلاحيات الموظف المختار.`, `${preview.incompatible} conversations are outside the selected assignee’s access.`)]),
+    ]),
+    inlineError(state, state.live.error),
+  ], [
+    closeButton(state),
+    button({ label: t(state, 'راجع المحادثات', 'Preview conversations'), act: 'live-supervisor-bulk-preview',
+      variant: 'ghost', disabled: value === '' || busy !== null, busy: busy === 'bulk-assignment-preview' }),
+    button({ label: t(state, 'أكد النقل', 'Confirm move'), act: 'live-supervisor-bulk-apply',
+      variant: 'primary', disabled: preview === undefined || preview.items.length === 0 || busy !== null, busy: busy === 'bulk-assignment-apply' }),
+  ]);
 }
 
 function whatsappTemplatePicker(state: AppState): HTMLElement {
