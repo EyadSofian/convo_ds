@@ -73,7 +73,7 @@ export class CrmInboxService {
       latestConversationInbound(sql, detail.id),
     ]);
     const closes = inbound.lastInboundAt === null ? null : new Date(inbound.lastInboundAt.getTime() + 86_400_000);
-    const oldest = page.rows[0];
+    const oldest = page.rows[0]!;
     return {
       conversationId: detail.id, connectionId: detail.connectionId, contactId: detail.contactId, status: detail.status,
       serviceWindow: { open: closes !== null && closes > inbound.serverNow, lastCustomerMessageAt: inbound.lastInboundAt, expiresAt: closes },
@@ -82,7 +82,7 @@ export class CrmInboxService {
         commandState: row.command_state, deliveryState: row.delivery_state, authorMembershipId: row.author_membership_id,
         attachments: crmAttachments(row.attachments),
       })),
-      nextCursor: page.hasMore && oldest !== undefined ? codec.encode(binding, { value: oldest.at, id: oldest.id }, 900) : null,
+      nextCursor: page.hasMore ? codec.encode(binding, { value: oldest.at, id: oldest.id }, 900) : null,
     };
   }
 

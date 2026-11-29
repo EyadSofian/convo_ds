@@ -77,6 +77,17 @@ describe('resource query clients', () => {
     expect(fake.get).toHaveBeenCalledWith('/tenants/tenant/contacts/export?agent=agent&inbox=inbox');
   });
 
+  it('sends the exact previewed assignment scope and versions', async () => {
+    const fake = client();
+    const api = new ConversationsApi(fake.value);
+    const scope = { source: 'source', target: null, inbox: 'sales' };
+    const items = [{ id: 'thread', version: 2 }];
+    await api.previewBulkAssignment('tenant', scope);
+    await api.applyBulkAssignment('tenant', scope, items);
+    expect(fake.post).toHaveBeenNthCalledWith(1, '/tenants/tenant/supervisor/assignments/preview', { body: scope });
+    expect(fake.post).toHaveBeenNthCalledWith(2, '/tenants/tenant/supervisor/assignments', { body: { ...scope, items } });
+  });
+
   it('encodes every inbox filter and omits every empty one', async () => {
     const fake = client();
     const api = new ConversationsApi(fake.value);

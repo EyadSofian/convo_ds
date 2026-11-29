@@ -77,6 +77,11 @@ export interface BulkAssignmentItem {
 
 export const BULK_ASSIGNMENT_LIMIT = 100;
 
+/** An own-only target will own the conversation immediately after assignment. */
+export function assignmentReplyScope(grant: 'tenant' | 'scoped' | 'own'): 'tenant' | 'scoped' {
+  return grant === 'own' ? 'scoped' : grant;
+}
+
 export interface HandoffRow {
   readonly id: string;
   readonly conversationId: string;
@@ -206,10 +211,11 @@ export class RoutingService {
       let destination = 'TRUE';
       if (scope.target !== null) {
         const candidate = await loadPrincipalForMembership(sql, scope.target);
-        if (candidate === null || reachFor(candidate, 'conversation.reply') === 'none') throw ineligible();
+        if (candidate === null) throw ineligible();
         const grant = reachFor(candidate, 'conversation.reply');
+        if (grant === 'none') throw ineligible();
         // Preview the access they would have after becoming the assignee.
-        destination = readableScope({ ...candidate, grants: { 'conversation.reply': grant === 'own' ? 'scoped' : grant } }, add, 'conversation.reply');
+        destination = readableScope({ ...candidate, grants: { 'conversation.reply': assignmentReplyScope(grant) } }, add, 'conversation.reply');
       }
       const rows = await sql.query<BulkAssignmentItem & { total: number; eligible: number }>(
         `WITH source AS (
@@ -237,6 +243,7 @@ export class RoutingService {
       await requireScopedSupervisorAgent(sql, principal, scope.source);
       const ids = items.map((item) => item.id);
       await sql.query('SELECT id FROM conversations WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE', [ids]);
+      if (scope.target !== null) await requireScopedSupervisorAgent(sql, principal, scope.target);
       const candidate = scope.target === null ? null : await loadPrincipalForMembership(sql, scope.target);
       if (scope.target !== null && candidate === null) throw ineligible();
       for (const item of items) {

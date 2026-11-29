@@ -1915,7 +1915,7 @@ describe('the Settings screen', () => {
     const sender = { id: 'sales', displayName: 'Sales', phoneNumberId: '19001', displayPhoneNumber: '+12025550100', sendReady: true };
     const secondary = { id: 'operations', displayName: 'Operations', phoneNumberId: '19002', displayPhoneNumber: null, sendReady: false };
     const key = { id: 'crm-key-1', label: 'CRM production', expires_at: null, connection_ids: [sender.id] };
-    const legacy = { ...key, id: 'crm-key-old', label: 'Older key', expires_at: NOW.toISOString() };
+    const legacy = { ...key, id: 'crm-key-old', label: 'Older key', expires_at: NOW.toISOString(), inbox_enabled: true, webhook_url: 'https://crm.example.com/inbound' };
     const token = 'convo_crm_one_time_secret';
     const api = settingsApi()
       .on('GET /me/memberships', {
@@ -1972,6 +1972,8 @@ describe('the Settings screen', () => {
     expect(app.state.dialogForm).toEqual({});
     expect(root.querySelector('input[value="' + token + '"]')).toBeNull();
     expect(text(root)).toContain('No expiration');
+    expect(text(root)).toContain('Inbox access');
+    expect(text(root)).toContain('Inbound webhook');
     expect(text(root)).toContain('Expires');
 
     click(root, '[data-arg="crm-revoke:crm-key-1"]');

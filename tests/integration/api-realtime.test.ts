@@ -238,6 +238,44 @@ async function addMember(
   });
 }
 
+async function addCustomMember(
+  api: Harness,
+  email: string,
+  grants: readonly { permission: string; scope: 'tenant' | 'scoped' | 'own' }[],
+  scopes: readonly { type: 'tenant' | 'team' | 'inbox'; id: string | null }[],
+): Promise<string> {
+  const passwordHash = await argon2.hash(MEMBER_PASSWORD, { type: argon2.argon2id });
+  const user = await api.pool.query<{ id: string }>(
+    `INSERT INTO users (email,password_hash,status) VALUES ($1,$2,'active') RETURNING id::text`,
+    [email, passwordHash],
+  );
+  return withTenant(api.pool, api.tenantId, async (client) => {
+    const role = await client.query<{ id: string }>(
+      `INSERT INTO roles (tenant_id,key,name,is_builtin) VALUES ($1,$2,$2,false) RETURNING id::text`,
+      [api.tenantId, email],
+    );
+    const roleId = role.rows[0]!.id;
+    for (const grant of grants) {
+      await client.query(
+        `INSERT INTO role_permissions (tenant_id,role_id,permission_key,scope_level) VALUES ($1,$2,$3,$4)`,
+        [api.tenantId, roleId, grant.permission, grant.scope],
+      );
+    }
+    const membership = await client.query<{ id: string }>(
+      `INSERT INTO memberships (tenant_id,user_id,role_id,status) VALUES ($1,$2,$3,'active') RETURNING id::text`,
+      [api.tenantId, user.rows[0]!.id, roleId],
+    );
+    const membershipId = membership.rows[0]!.id;
+    for (const scope of scopes) {
+      await client.query(
+        `INSERT INTO membership_scopes (tenant_id,membership_id,scope_type,scope_id) VALUES ($1,$2,$3,$4)`,
+        [api.tenantId, membershipId, scope.type, scope.id],
+      );
+    }
+    return membershipId;
+  });
+}
+
 function deliver(api: Harness, body: unknown): Promise<LightMyRequestResponse> {
   const raw = JSON.stringify(body);
   return api.server.inject({
@@ -2816,6 +2854,10 @@ describe('supervisor inbox lens', () => {
 
   it('previews, fences and applies bulk reassignment and unassignment', async () => {
     const source = await addMember(api, 'bulk-source@realtime.test', 'agent', [{ type: 'inbox', id: inboxA }]);
+    const ownReplyTarget = await addCustomMember(api, 'bulk-own-reply@realtime.test', [
+      { permission: 'conversation.read', scope: 'own' },
+      { permission: 'conversation.reply', scope: 'own' },
+    ], [{ type: 'inbox', id: inboxA }]);
     const customer = '15557000918';
     await customerWrites(INBOX_A, customer, 'Test reassignment', 'wamid.bulk-assignment');
     const { id, version } = (await withTenant(api.pool, api.tenantId, (sql) =>
@@ -2827,10 +2869,26 @@ describe('supervisor inbox lens', () => {
     const preview = (input: typeof scope | { source: string; target: null; inbox: string }) => send(api, supervisor, 'POST', base + '/preview', input);
     expect((await preview(scope)).json().data).toMatchObject({ eligible: 0, incompatible: 1 });
     expect((await send(api, agentA, 'POST', base + '/preview', scope)).statusCode).toBe(403);
+    expect((await preview({ ...scope, target: randomUUID() })).statusCode).toBe(422);
+    expect((await preview({ ...scope, target: source })).statusCode).toBe(400);
+    expect((await send(api, owner, 'POST', base + '/preview', { source, target: null })).json().data.eligible).toBe(1);
+    expect((await send(api, owner, 'POST', base + '/preview', { source, target: null, inbox: null })).json().data.eligible).toBe(1);
+    expect((await send(api, owner, 'POST', base + '/preview', { ...scope, target: agentAMembershipId })).json().data.eligible).toBe(1);
+    expect((await preview({ ...scope, target: ownReplyTarget })).json().data.eligible).toBe(1);
+    expect((await preview({ ...scope, source: 'fake' })).statusCode).toBe(400);
+    expect((await preview({ ...scope, inbox: randomUUID() })).json().data.items).toEqual([]);
+    const inaccessible = await send(api, supervisor, 'POST', base, { ...scope, items: [{ id, version: version + 1 }] });
+    expect(inaccessible.statusCode).toBe(404);
     const transfer = { ...scope, target: agentAMembershipId };
     const checked = await preview(transfer);
     expect(checked.statusCode, checked.body).toBe(200);
     const items = checked.json().data.items as { id: string; version: number }[];
+    for (const invalid of [undefined, [], Array.from({ length: 101 }, () => items[0])]) {
+      expect((await send(api, supervisor, 'POST', base, { ...transfer, items: invalid })).statusCode).toBe(400);
+    }
+    expect((await send(api, supervisor, 'POST', base, { ...transfer, items: [...items, ...items] })).statusCode).toBe(400);
+    expect((await send(api, supervisor, 'POST', base, { ...transfer, target: randomUUID(), items })).statusCode).toBe(404);
+    expect((await send(api, supervisor, 'POST', base, { ...transfer, target: agentBMembershipId, items })).statusCode).toBe(404);
     expect(items).toEqual([{ id, version: version + 1 }]);
     expect((await send(api, supervisor, 'POST', base, { ...transfer, items: [{ id, version }] })).statusCode).toBe(409);
     expect((await send(api, supervisor, 'POST', base, { ...transfer, items })).json().data).toMatchObject({ moved: 1 });
@@ -2840,6 +2898,45 @@ describe('supervisor inbox lens', () => {
     const releaseItems = (await preview(release)).json().data.items as { id: string; version: number }[];
     expect((await send(api, supervisor, 'POST', base, { ...release, items: releaseItems.filter((row) => row.id === id) })).json().data).toMatchObject({ moved: 1 });
     expect((await send(api, owner, 'GET', `/conversations/${id}`)).json().data.assigneeMembershipId).toBeNull();
+  });
+
+  it('blocks a bulk unassignment when the conversation moves outside the caller read scope', async () => {
+    const source = await addMember(api, 'bulk-read-guard-source@realtime.test', 'agent', [
+      { type: 'inbox', id: inboxA },
+    ]);
+    await addCustomMember(api, 'bulk-read-guard-supervisor@realtime.test', [
+      { permission: 'conversation.read', scope: 'scoped' },
+      { permission: 'conversation.assign', scope: 'tenant' },
+    ], [{ type: 'inbox', id: inboxA }]);
+    const browser = await login(api, 'bulk-read-guard-supervisor@realtime.test', MEMBER_PASSWORD);
+    const targetPeer = '15557000971';
+    const supportingPeer = '15557000972';
+    await customerWrites(INBOX_A, targetPeer, 'Visible before the scope change', 'wamid.bulk-read-guard-target');
+    await customerWrites(INBOX_A, supportingPeer, 'Keeps the source in scope', 'wamid.bulk-read-guard-support');
+    const rows = await withTenant(api.pool, api.tenantId, (sql) => sql.query<{ id: string; peer_identity: string; version: number }>(
+      'SELECT id::text,peer_identity,version FROM conversations WHERE peer_identity=ANY($1::text[]) ORDER BY peer_identity',
+      [[targetPeer, supportingPeer]],
+    ));
+    for (const row of rows.rows) {
+      const assigned = await send(api, owner, 'POST', `/conversations/${row.id}/assignments`, {
+        version: row.version, assigneeMembershipId: source,
+      });
+      expect(assigned.statusCode, assigned.body).toBe(200);
+    }
+    const preview = await send(api, browser, 'POST', '/supervisor/assignments/preview', {
+      source, target: null, inbox: inboxA,
+    });
+    expect(preview.statusCode, preview.body).toBe(200);
+    const item = (preview.json().data.items as { id: string; version: number }[])
+      .find((candidate) => rows.rows.some((row) => row.id === candidate.id && row.peer_identity === targetPeer))!;
+    const currentVersion = await withTenant(api.pool, api.tenantId, async (sql) => {
+      await sql.query('UPDATE conversations SET connection_id=$2 WHERE id=$1', [item.id, inboxB]);
+      return (await sql.query<{ version: number }>('SELECT version FROM conversations WHERE id=$1', [item.id])).rows[0]!.version;
+    });
+    const response = await send(api, browser, 'POST', '/supervisor/assignments', {
+      source, target: null, inbox: inboxA, items: [{ id: item.id, version: currentVersion }],
+    });
+    expect(response.statusCode, response.body).toBe(403);
   });
 
   it('aggregates operational timing from durable episodes and actor evidence', async () => {

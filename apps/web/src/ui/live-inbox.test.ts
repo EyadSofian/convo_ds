@@ -240,7 +240,8 @@ describe('Inbox list controls', () => {
     const membership = { id: 'manager', tenant: { id: 'tenant-1' }, role: { key: 'custom' }, permissions: ['contact.export'] };
     app.live.session = { status: 'signed_in', tenantId: 'tenant-1', email: 'manager@example.test', memberships: [membership] as never };
     expect(exportButton()).toBeNull();
-    membership.permissions.push('contact.read');
+    membership.permissions.push('contact.read', 'conversation.assign');
+    expect(renderInbox(app).querySelector('[data-act="live-supervisor-bulk-open"]')).not.toBeNull();
     expect(exportButton()?.textContent).toContain('Export WhatsApp customers CSV');
     expect(exportButton()?.disabled).toBe(false);
     app.live.inboxQuery = { ...app.live.inboxQuery, filters: [{ key: 'connection_id', operator: 'in', value: ['line-a','line-b'] }] };

@@ -2346,6 +2346,8 @@ describe('the outbound path', () => {
       label: 'CRM Inbox test', connectionIds: [connectionId], ...extra,
     });
     expect((await create({ webhookUrl: 'http://crm.example.com/inbound', inboxEnabled: true })).statusCode).toBe(400);
+    expect((await create({ inboxEnabled: 'yes' })).statusCode).toBe(400);
+    expect((await create({ webhookUrl: 'https://crm.example.com/inbound' })).statusCode).toBe(400);
     const legacy = (await create({})).json().data.token as string;
     const created = await create({ inboxEnabled: true, webhookUrl: 'https://crm.example.com/inbound' });
     expect(created.statusCode, created.body).toBe(201);
@@ -2358,6 +2360,8 @@ describe('the outbound path', () => {
 
     expect((await crm('GET', '/conversations', undefined, {}, legacy)).statusCode).toBe(403);
     expect((await crm('GET', '/conversations?connectionId=' + randomUUID())).statusCode).toBe(404);
+    expect((await crm('GET', '/conversations?cursor=invalid')).statusCode).toBe(400);
+    expect((await crm('GET', '/conversations/' + randomUUID() + '/messages')).statusCode).toBe(404);
     const customer = peer();
     const webhook = vi.spyOn(webhookTarget, 'postWebhook').mockResolvedValueOnce(false).mockResolvedValue(true);
     try {
@@ -2390,12 +2394,21 @@ describe('the outbound path', () => {
       expect(inboundFile.statusCode).toBe(200);
       expect(inboundFile.rawPayload).toEqual(Buffer.from('crm-test-image'));
       expect((await crm('GET', path + '/messages/' + image.id + '/attachments/inbound/99')).statusCode).toBe(404);
+      expect((await crm('GET', path + '/messages?cursor=invalid')).statusCode).toBe(400);
+      expect((await crm('POST', path + '/messages', '{}')).statusCode).toBe(400);
+      expect((await crm('POST', path + '/messages', '{"text":"   "}')).statusCode).toBe(400);
+      expect((await crm('POST', path + '/messages', '{"text":"Valid","clientMessageId":"x"}')).statusCode).toBe(400);
       const text = { clientMessageId: clientId(), text: 'CRM reply' };
       const reply = await crm('POST', path + '/messages', JSON.stringify(text));
       expect(reply.statusCode, reply.body).toBe(202);
       expect((await crm('POST', path + '/messages', JSON.stringify(text))).json().data.id).toBe(reply.json().data.id);
       expect((await crm('POST', path + '/messages', JSON.stringify({ ...text, text: 'changed' }))).statusCode).toBe(409);
       const file = Buffer.from('%PDF-1.4 test');
+      const wrongType = await crm('POST', path + '/attachments', file, {
+        'content-type': 'application/vnd.convo.chat-file', 'idempotency-key': clientId(),
+        'x-convo-file-type': 'text/html', 'x-convo-file-name': 'test.html',
+      });
+      expect(wrongType.json().error.code).toBe('file_type_unsupported');
       const sent = await crm('POST', path + '/attachments', file, {
         'content-type': 'application/vnd.convo.chat-file', 'idempotency-key': clientId(),
         'x-convo-file-type': 'application/pdf', 'x-convo-file-name': 'guide.pdf',
@@ -2404,19 +2417,55 @@ describe('the outbound path', () => {
       const downloaded = await crm('GET', path + '/messages/' + sent.json().data.id + '/attachments/outbound/0');
       expect(downloaded.statusCode, downloaded.body).toBe(200);
       expect(downloaded.rawPayload).toEqual(file);
+      const attachmentPath = path + '/messages/' + sent.json().data.id + '/attachments';
+      expect((await crm('GET', attachmentPath + '/outbound/1')).statusCode).toBe(404);
+      expect((await crm('GET', attachmentPath + '/invalid/0')).statusCode).toBe(404);
+      expect((await crm('GET', path + '/messages/' + randomUUID() + '/attachments/outbound/0')).statusCode).toBe(404);
       answer = accepted('wamid.crm-inbox-reply');
       await dispatcher.dispatch(api.tenantId);
       answer = accepted('wamid.crm-inbox-file');
       await dispatcher.dispatch(api.tenantId);
+      const smallerType = await crm('POST', path + '/attachments', Buffer.alloc(5 * 1024 * 1024 + 1), {
+        'content-type': 'application/vnd.convo.chat-file', 'idempotency-key': clientId(),
+        'x-convo-file-type': 'application/pdf', 'x-convo-file-name': 'guide.pdf',
+      });
+      expect(smallerType.statusCode).toBe(413);
+      await withTenant(api.pool, api.tenantId, (sql) => sql.query(
+        "INSERT INTO channel_suppressions (tenant_id,kind,peer_identity,reason) VALUES ($1,'whatsapp',$2,'opt_out')", [api.tenantId, customer],
+      ));
+      expect((await crm('POST', path + '/messages', JSON.stringify({ ...text, clientMessageId: clientId() }))).json().error.code).toBe('consent_withdrawn');
       const expired = peer();
       await openWindow(expired, String(Math.floor(Date.now() / 1000) - 90_000));
       const threads = (await crm('GET', '/conversations')).json().data.items as {id:string;customerIdentity:string}[];
       const old = threads.find((row) => row.customerIdentity === expired)!;
       const blocked = await crm('POST', '/conversations/' + old.id + '/messages', JSON.stringify({ ...text, clientMessageId: clientId() }));
       expect(blocked.json().error.code).toBe('outside_service_window');
+      await deliver(api, messageDelivery([textMessage('wamid.crm-terminal-failure', 'Test retry limit', customer)]));
+      await normalizer.drain(api.tenantId);
+      await api.pool.query('UPDATE crm_whatsapp_webhook_queue SET attempts=7 WHERE key_id=$1', [key.id]);
+      webhook.mockRejectedValueOnce(new Error('test callback unavailable'));
+      await queue.drain(10);
+      expect(await queue.drain(10)).toBe(0);
+      await deliver(api, messageDelivery([textMessage('wamid.crm-after-revocation', 'Test revocation', customer)]));
+      await normalizer.drain(api.tenantId);
       await send(api, owner, 'DELETE', base + '/keys/' + key.id);
       expect(await queue.drain(10)).toBe(1);
-      expect(webhook).toHaveBeenCalledTimes(3);
+      expect(webhook).toHaveBeenCalledTimes(5);
+      const historyToken = (await create({ inboxEnabled: true })).json().data.token as string;
+      const pages = Array.from({ length: 51 }, (_, index) => textMessage(
+        `wamid.crm-page-${index}`, `Historical page ${index}`, customer,
+        String(Math.floor(Date.now() / 1_000) - index - 1),
+      ));
+      await deliver(api, messageDelivery(pages));
+      await normalizer.drain(api.tenantId);
+      const history = (query = '') => crm('GET', path + '/messages' + query, undefined, {}, historyToken);
+      const firstPage = (await history()).json().data;
+      expect(firstPage.items).toHaveLength(50);
+      expect(firstPage.nextCursor).toEqual(expect.any(String));
+      const older = (await history('?cursor=' + encodeURIComponent(firstPage.nextCursor))).json().data;
+      expect(older.items.length).toBeGreaterThan(0);
+      expect(older.items.map((message: { id: string }) => message.id)).not.toContain(firstPage.items[0].id);
+      expect(older.nextCursor).toBeNull();
     } finally {
       webhook.mockRestore();
       await send(api, owner, 'DELETE', base + '/keys/' + key.id);

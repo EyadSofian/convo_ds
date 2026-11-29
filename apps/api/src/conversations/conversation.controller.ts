@@ -865,8 +865,8 @@ function assignmentCommand(body: unknown): AssignmentCommand {
 }
 
 function bulkId(value: unknown, field: string): string {
-  const id = optionalUuid(requireText(value, field, 36), field);
-  if (id === null) throw queryError(field, 'Choose an ID.');
+  const id = requireText(value, field, 36);
+  optionalUuid(id, field);
   return id.toLowerCase();
 }
 
