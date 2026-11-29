@@ -487,6 +487,46 @@ describe('Inbox list controls', () => {
     }
   });
 
+  it('infers a WhatsApp read from the customer reply without confusing employee seen or Meta receipts', () => {
+    const app = state();
+    const conversation = {
+      id: 'conversation-1', contactId: null, connectionId: 'connection-1', peerIdentity: '15550001111',
+      inboxLabel: 'WhatsApp', channel: 'whatsapp', teamId: null, assigneeMembershipId: 'member-1',
+      status: 'open', priority: 'normal', version: 2, labels: [], customFields: [],
+    };
+    app.live.openConversationId = conversation.id;
+    app.live.openConversation = { status: 'ready', loadedAt: 1, value: conversation as never };
+    app.live.timeline = ready([
+      { id: 'out-1', direction: 'out', text: 'هل اطلعت على العرض؟', at: NOW.toISOString(),
+        command_state: 'provider_accepted', delivery_state: null, delivery_anomaly: null, provider_message_id: 'provider-1' },
+      { id: 'in-1', direction: 'in', text: 'نعم، مهتم', at: new Date(NOW.getTime() + 60_000).toISOString(),
+        command_state: null, delivery_state: null, delivery_anomaly: null, provider_message_id: null },
+    ] as never, 1);
+
+    let root = renderInbox(app);
+    const inferred = root.querySelector('[data-message="out-1"] .msg__delivery--inferred') as HTMLElement;
+    expect(inferred.textContent).toContain('Read');
+    expect(inferred.getAttribute('data-read-source')).toBe('customer-reply');
+    expect(inferred.getAttribute('title')).toContain('Meta did not send a read receipt');
+    expect(root.querySelector('[data-message="in-1"] .msg__delivery')).toBeNull();
+
+    app.live.openConversation = { status: 'ready', loadedAt: 2, value: { ...conversation, channel: 'messenger' } as never };
+    root = renderInbox(app);
+    expect(root.querySelector('[data-message="out-1"] .msg__delivery--inferred')).toBeNull();
+    expect(root.querySelector('[data-message="out-1"] .msg__state')?.textContent).toContain('Accepted');
+
+    app.live.openConversation = { status: 'ready', loadedAt: 3, value: conversation as never };
+    app.live.timeline = ready([
+      { id: 'out-failed', direction: 'out', text: 'لم تصل', at: NOW.toISOString(),
+        command_state: 'provider_accepted', delivery_state: 'failed', delivery_anomaly: null, provider_message_id: 'provider-2' },
+      { id: 'in-2', direction: 'in', text: 'رد', at: new Date(NOW.getTime() + 60_000).toISOString(),
+        command_state: null, delivery_state: null, delivery_anomaly: null, provider_message_id: null },
+    ] as never, 1);
+    root = renderInbox(app);
+    expect(root.querySelector('[data-message="out-failed"] .msg__delivery--inferred')).toBeNull();
+    expect(root.querySelector('[data-message="out-failed"] .msg__delivery--failed')).not.toBeNull();
+  });
+
   it('shows Unicode emoji messages and Instagram reactions without turning reactions into customer messages', () => {
     const app = state();
     app.live.openConversationId = 'conversation-1';
