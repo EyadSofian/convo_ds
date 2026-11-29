@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Inject, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Header, Headers, Inject, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { AuthService } from '../auth/auth.service.js';
 import { ApiHttpError } from '../http-error.js';
@@ -44,9 +44,23 @@ export class ContactController {
   }
 
   @Get('tenants/:tenantId/contacts/export')
-  async export(@Param('tenantId') tenantId: string, @Req() request: FastifyRequest) {
+  @Header('Cache-Control', 'private, no-store')
+  async export(
+    @Param('tenantId') tenantId: string,
+    @Req() request: FastifyRequest,
+    @Query('agent') agent?: string,
+    @Query('inbox') inbox?: string,
+  ) {
     const session = await this.auth.authenticate(request.headers.cookie);
-    return { data: await this.contacts.exportCsv(session, tenantId), request_id: request.id };
+    const agentId = optionalUuid(agent, 'agent');
+    const inboxId = optionalUuid(inbox, 'inbox');
+    if (agentId === null) {
+      if (agent !== undefined || inbox !== undefined) {
+        throw new ApiHttpError(400, 'validation_failed', 'Select an agent for the assigned WhatsApp customer export.');
+      }
+      return { data: await this.contacts.exportCsv(session, tenantId), request_id: request.id };
+    }
+    return { data: await this.contacts.exportCsv(session, tenantId, { agentId, inboxId }), request_id: request.id };
   }
 
   @Get('tenants/:tenantId/contacts/:contactId')

@@ -109,6 +109,11 @@ export function previewContactCsv(source: string): ContactCsvPreview {
   return { ok: true, rows };
 }
 
+export interface AssignedContactExport {
+  readonly agentId: string;
+  readonly inboxId: string;
+}
+
 export class ContactsApi {
   constructor(private readonly client: ApiClient) {}
 
@@ -151,8 +156,12 @@ export class ContactsApi {
     return this.client.post<{ readonly created: number }>(`/tenants/${tenantId}/contacts/import`, { body: input });
   }
 
-  export(tenantId: string): Promise<ApiResult<{ readonly filename: string; readonly content: string; readonly rowCount: number }>> {
-    return this.client.get<{ readonly filename: string; readonly content: string; readonly rowCount: number }>(`/tenants/${tenantId}/contacts/export`);
+  export(tenantId: string, assigned?: AssignedContactExport): Promise<ApiResult<{ readonly filename: string; readonly content: string; readonly rowCount: number }>> {
+    const path = `/tenants/${tenantId}/contacts/export`;
+    if (assigned === undefined) return this.client.get(path);
+    const query = new URLSearchParams({ agent: assigned.agentId });
+    if (assigned.inboxId !== '') query.set('inbox', assigned.inboxId);
+    return this.client.get(`${path}?${query}`);
   }
 
   update(

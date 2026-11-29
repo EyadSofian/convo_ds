@@ -232,6 +232,22 @@ describe('Inbox list controls', () => {
     expect(renderInbox(app).textContent).toContain('Loading workload');
   });
 
+  it('offers the WhatsApp export only to a supervisor with contact permissions and an unambiguous inbox filter', () => {
+    const app = state();
+    const exportButton = () => renderInbox(app).querySelector<HTMLButtonElement>('[data-act="live-supervisor-export-customers"]');
+    app.live.supervisorAgentId = 'agent';
+    expect(exportButton()).toBeNull();
+    const membership = { id: 'manager', tenant: { id: 'tenant-1' }, role: { key: 'custom' }, permissions: ['contact.export'] };
+    app.live.session = { status: 'signed_in', tenantId: 'tenant-1', email: 'manager@example.test', memberships: [membership] as never };
+    expect(exportButton()).toBeNull();
+    membership.permissions.push('contact.read');
+    expect(exportButton()?.textContent).toContain('Export WhatsApp customers CSV');
+    expect(exportButton()?.disabled).toBe(false);
+    app.live.inboxQuery = { ...app.live.inboxQuery, filters: [{ key: 'connection_id', operator: 'in', value: ['line-a','line-b'] }] };
+    expect(exportButton()?.disabled).toBe(true);
+    expect(exportButton()?.title).toContain('Pick one inbox');
+  });
+
   it('renders catalogue-backed custom and label filters with active chips and saved-view actions', () => {
     const app = state();
     app.inboxQueue = 'mine';

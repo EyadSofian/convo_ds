@@ -8,7 +8,7 @@ import { icon } from '../icons.js';
 import { chatFileTypes, chatFileSizeLimit, INBOX_FILTER_CATALOGUE, type InboxFilter, type InboxFilterDefinition } from '@convo/domain';
 import { hasPermission, routingAbility } from '../live/ability.js';
 import { toggled } from '../live/audience.js';
-import { activeFilterCount, simpleFilterValue } from '../live/inbox-query.js';
+import { activeFilterCount, assignedExportInbox, simpleFilterValue } from '../live/inbox-query.js';
 import { currentTenantId, isDenial, rowsOf } from '../live/store.js';
 import { voiceDraft } from '../live/voice-message.js';
 import type { LiveState, Resource } from '../live/store.js';
@@ -331,6 +331,7 @@ function supervisorBanner(state: AppState, live: LiveState): Child {
   const teams = agent?.teams ?? workload?.agent.teams ?? [];
   const count = workload?.current.assigned ?? 0;
   const detail = workload?.current;
+  const exportInbox = assignedExportInbox(live.inboxQuery);
   return h('section', { class: 'inbox-supervisor-banner', role: 'status', 'aria-live': 'polite' }, [
     h('div', { class: 'inbox-supervisor-banner__identity' }, [
       h('strong', {}, [t(state, `عرض حمل ${name}`, `Viewing ${name}'s workload`)]),
@@ -347,6 +348,15 @@ function supervisorBanner(state: AppState, live: LiveState): Child {
     ]),
     h('div', { class: 'inbox-supervisor-banner__actions' }, [
       button({ label: t(state, 'فتح تقرير الوكيل', 'Open agent report'), act: 'live-supervisor-open-report', arg: agentId, variant: 'ghost', small: true }),
+      hasPermission(live, 'contact.export') && hasPermission(live, 'contact.read') ? button({
+        label: t(state, 'تصدير عملاء واتساب CSV', 'Export WhatsApp customers CSV'),
+        title: exportInbox === null
+          ? t(state, 'اختار إنبوكس واحد أو امسح فلتر الإنبوكس', 'Pick one inbox or clear the inbox filter')
+          : t(state, 'صدّر أسماء وأرقام العملاء حسب فلتر الإنبوكس', 'Export customer names and numbers using the inbox filter'),
+        icon: 'download', act: 'live-supervisor-export-customers', variant: 'ghost', small: true,
+        disabled: live.busy !== null || exportInbox === null,
+        busy: live.busy === 'contacts:export',
+      }) : null,
       button({ label: t(state, 'إنهاء العرض', 'Exit'), act: 'live-supervisor-exit', variant: 'ghost', small: true }),
     ]),
   ]);

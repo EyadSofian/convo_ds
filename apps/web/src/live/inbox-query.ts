@@ -9,6 +9,14 @@ export function simpleFilterValue(query: InboxQuery, key: SimpleInboxFilter): st
   return typeof filter?.value === 'string' ? filter.value : typeof filter?.value === 'boolean' ? String(filter.value) : '';
 }
 
+/** Empty selects all WhatsApp inboxes. A multi-line view needs an explicit choice. */
+export function assignedExportInbox(query: InboxQuery): string | null {
+  const filters = query.filters.filter((candidate) => candidate.key === 'connection_id');
+  if (filters.length === 0) return '';
+  const [filter] = filters;
+  return filters.length === 1 && typeof filter?.value === 'string' && filter.operator === 'eq' ? filter.value : null;
+}
+
 export function setSimpleFilter(query: InboxQuery, key: SimpleInboxFilter, value: string): InboxQuery {
   const filterKey = key === 'labelId' ? 'label_id' : key;
   const filters = query.filters.filter((filter) => filter.key !== filterKey);
