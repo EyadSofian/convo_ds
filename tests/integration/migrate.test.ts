@@ -126,6 +126,7 @@ describe('migrate', () => {
       'crm_whatsapp_keys',
       'crm_whatsapp_sends',
       'custom_fields',
+      'delivery_receipt_work',
       'email_deliveries',
       'idempotency_records',
       'inbound_events',

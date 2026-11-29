@@ -2320,7 +2320,9 @@ describe('the outbound path', () => {
     // A sweep that can only take one row must leave the other one to the next
     // sweep. Losing it is how a delivered broadcast reports as merely sent.
     await dispatcher.reconcileReceipts(api.tenantId, 1);
+    expect(await dispatcher.pendingReceiptTenants()).toContain(api.tenantId);
     await dispatcher.reconcileReceipts(api.tenantId, 50);
+    expect(await dispatcher.pendingReceiptTenants()).not.toContain(api.tenantId);
 
     const read = await send(api, owner, 'GET', `/outbound-messages/${id}`);
     expect((read.json() as { data: Record<string, unknown> }).data['delivery_state']).toBe('delivered');
@@ -3187,6 +3189,32 @@ describe('the outbound path', () => {
     await dispatcher.dispatch(api.tenantId);
     const read = await send(api, owner, 'GET', `/outbound-messages/${id}`);
     expect((read.json() as { data: Record<string, unknown> }).data['delivery_state']).toBe('sent');
+  });
+
+  it('revisits a read receipt projected before the provider ID commits', async () => {
+    const to = peer();
+    await openWindow(to);
+    const { data: { id } } = (await queue({ text: 'رد قبل حفظ معرّف الرسالة', peerIdentity: to })).json() as { data: { id: string } };
+    const providerId = `wamid.inflight-${to}`;
+    await deliver(api, statusDelivery(providerId, 'read', '1789000061', to));
+    answer = accepted(providerId);
+    const conversations = api.app.get(ConversationService);
+    const noteSendOutcome = conversations.noteSendOutcome.bind(conversations);
+    const notice = vi.spyOn(conversations, 'noteSendOutcome').mockImplementationOnce(async (...args) => {
+      await normalizer.drain(api.tenantId);
+      await dispatcher.reconcileReceipts(api.tenantId);
+      expect(await dispatcher.pendingReceiptTenants()).not.toContain(api.tenantId);
+      return noteSendOutcome(...args);
+    });
+    try {
+      expect((await dispatcher.dispatch(api.tenantId)).accepted).toBe(1);
+    } finally {
+      notice.mockRestore();
+    }
+    expect(await dispatcher.pendingReceiptTenants()).toContain(api.tenantId);
+    await dispatcher.reconcileReceipts(api.tenantId);
+    const read = await send(api, owner, 'GET', `/outbound-messages/${id}`);
+    expect((read.json() as { data: Record<string, unknown> }).data['delivery_state']).toBe('read');
   });
 
   it('keeps every receipt when telling the screens about one of them fails', async () => {
@@ -4705,6 +4733,23 @@ describe('the worker roles, on real channel work', () => {
       ),
     );
     expect(state.rows[0]?.delivery_state).toBe('delivered');
+
+    // Model a restart after the inbound event committed but before receipt
+    // reconciliation. The ordinary inbound queue is already empty.
+    const normalizer = api.app.get(ChannelNormalizationService);
+    const dispatcher = api.app.get(ChannelDispatcherService);
+    await deliver(api, statusDelivery(providerId, 'read', '1789000041', to));
+    await normalizer.drain(api.tenantId);
+    expect(await normalizer.pendingTenants()).not.toContain(api.tenantId);
+    expect(await dispatcher.pendingReceiptTenants()).toContain(api.tenantId);
+    await tick('worker-inbound')();
+    const read = await withTenant(api.pool, api.tenantId, (client) =>
+      client.query<{ delivery_state: string }>(
+        'SELECT delivery_state FROM outbound_messages WHERE provider_message_id=$1', [providerId],
+      ),
+    );
+    expect(read.rows[0]?.delivery_state).toBe('read');
+    expect(await dispatcher.pendingReceiptTenants()).not.toContain(api.tenantId);
   });
 });
 

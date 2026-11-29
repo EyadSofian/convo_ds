@@ -863,7 +863,7 @@ function renderThreadZone(state: AppState, live: LiveState): HTMLElement {
     threadHeader(state, live, conversation, supervisorMode),
     supervisorMode ? null : lifecycleForm(state, live, conversation),
     lifecycleNotice(state, conversation),
-    timelineView(state, live),
+    timelineView(state, live, conversation.channel),
     // An archived conversation is immutable, so it gets no composer. The notice
     // above says why; a disabled box would say only that something is wrong.
     conversation.status === 'archived' || supervisorMode ? null : composer(state, live, conversation),
@@ -915,7 +915,7 @@ function threadHeader(state: AppState, live: LiveState, conversation: Conversati
   ]);
 }
 
-function timelineView(state: AppState, live: LiveState): Child {
+function timelineView(state: AppState, live: LiveState, channel: string): Child {
   const timeline = live.timeline;
   if (timeline.status === 'idle' || timeline.status === 'loading') {
     return h('div', { class: 'thread__body' }, [messageSkeleton(state)]);
@@ -940,7 +940,7 @@ function timelineView(state: AppState, live: LiveState): Child {
       items.push(h('div', { class: 'daysep', role: 'separator' }, [h('span', {}, [day])]));
       lastDay = day;
     }
-    items.push(messageBubble(state, message));
+    items.push(messageBubble(state, message, channel));
   }
   return h(
     'div',
@@ -975,7 +975,7 @@ function timelineView(state: AppState, live: LiveState): Child {
   );
 }
 
-function messageBubble(state: AppState, message: TimelineMessage): HTMLElement {
+function messageBubble(state: AppState, message: TimelineMessage, channel: string): HTMLElement {
   if (message.direction === 'reaction') {
     const removed = message.reaction_action === 'unreact';
     return h('article', { class: 'msg msg--reaction', 'data-message': message.id }, [
@@ -1022,7 +1022,7 @@ function messageBubble(state: AppState, message: TimelineMessage): HTMLElement {
     h('div', { class: 'msg__meta' }, [
       message.author_name ? h('span',{class:'msg__author'},[t(state,`أرسلها ${message.author_name}`,`Sent by ${message.author_name}`)]) : null,
       h('time', { datetime: message.at }, [clockTime(message.at, state.lang)]),
-      ...deliveryNote(state, message),
+      ...deliveryNote(state, message, channel),
     ]),
     message.seen_by && message.seen_by.length > 0 ? h('div',{class:'msg__team-seen',title:message.seen_by.map(reader=>`${reader.name} · ${clockTime(reader.seenAt,state.lang)}`).join('\n')},[icon('eye',12),t(state,`شاهدها ${message.seen_by.map(reader=>reader.name).join('، ')}`,`Seen by ${message.seen_by.map(reader=>reader.name).join(', ')}`)]) : null,
   ]);
@@ -1092,13 +1092,16 @@ function trustedMetaImage(attachments: unknown): string | null {
  * `read` changes nothing for the agent reading this. It stays recorded, and the
  * person who has to explain it finds it on the label, not as a warning on the row.
  */
-function deliveryNote(state: AppState, message: TimelineMessage): readonly Child[] {
+function deliveryNote(state: AppState, message: TimelineMessage, channel: string): readonly Child[] {
   if (message.direction === 'in') {
     return [];
   }
   const parts: Child[] = [];
   if (message.command_state !== null && !(message.command_state === 'provider_accepted' && message.delivery_state !== null)) {
-    parts.push(h('span', { class: `msg__state msg__state--${message.command_state}` }, [phrase(state, COMMAND_LABEL, message.command_state)]));
+    const label = channel === 'whatsapp' && message.command_state === 'provider_accepted'
+      ? t(state, 'بانتظار تأكيد التسليم', 'Awaiting delivery confirmation')
+      : phrase(state, COMMAND_LABEL, message.command_state);
+    parts.push(h('span', { class: `msg__state msg__state--${message.command_state}` }, [label]));
   }
   if (message.delivery_state !== null) {
     parts.push(

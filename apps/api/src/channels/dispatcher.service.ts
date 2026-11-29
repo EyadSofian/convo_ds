@@ -508,7 +508,7 @@ export class ChannelDispatcherService {
         );
         await sql.query('DELETE FROM outbox WHERE message_id = $1', [claim.message_id]);
         // A receipt may already have arrived for this id, before we knew it.
-        await reconcileHeldReceipts(sql, claim.message_id, outcome.providerMessageId);
+        await reconcileHeldReceipts(sql, claim.message_id, claim.connection_id, outcome.providerMessageId);
         if (claim.campaign_recipient_id !== null) {
           const conversation = await this.conversations.ensure(sql, tenantId, claim.connection_id, claim.peer_identity, 'outbound_contact');
           await this.conversations.noteDelivery(sql, tenantId, conversation, {
@@ -517,6 +517,13 @@ export class ChannelDispatcherService {
         } else {
           await this.announce(sql, tenantId, claim, 'provider_accepted');
         }
+        // A receipt can be projected after the held check while a concurrent
+        // sweep still cannot see this message's uncommitted provider ID.
+        await sql.query(
+          `INSERT INTO delivery_receipt_work (tenant_id) VALUES ($1)
+           ON CONFLICT (tenant_id) DO UPDATE SET revision=EXCLUDED.revision`,
+          [tenantId],
+        );
         return 'accepted';
       }
 
@@ -617,6 +624,14 @@ export class ChannelDispatcherService {
     return 'stale';
   }
 
+  async pendingReceiptTenants(limit = 50): Promise<readonly string[]> {
+    const rows = await asExecutor(this.pool).query<{ tenant_id: string }>(
+      'SELECT tenant_id::text FROM delivery_receipt_work ORDER BY scheduled_at,tenant_id LIMIT $1',
+      [limit],
+    );
+    return rows.rows.map((row) => row.tenant_id);
+  }
+
   /**
    * Folds provider receipts into the messages they belong to.
    *
@@ -644,6 +659,13 @@ export class ChannelDispatcherService {
     let notifyFailure: unknown = null;
     const handled = await withTenant(this.pool, tenantId, async (client) => {
       const sql = asExecutor(client);
+      // Serialize folds without locking the marker across conversation writes.
+      // Normalization may publish another revision while a fold is running.
+      await sql.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`receipt-fold:${tenantId}`]);
+      const revision = (await sql.query<{ revision: string }>(
+        'SELECT revision::text FROM delivery_receipt_work WHERE tenant_id=$1',
+        [tenantId],
+      )).rows[0]?.revision;
       const receipts = await sql.query<ReceiptRow>(
         `SELECT e.id::text AS receipt_id, e.provider_message_id,
                 ${RECEIPT_STATE} AS incoming_state,
@@ -652,7 +674,8 @@ export class ChannelDispatcherService {
                 m.id::text AS message_id, m.delivery_state, m.delivery_state_at, m.delivery_anomaly,
                 m.connection_id::text, m.peer_identity
            FROM inbound_events e
-           JOIN outbound_messages m ON m.provider_message_id = e.provider_message_id
+           JOIN outbound_messages m ON m.tenant_id=e.tenant_id AND m.connection_id=e.connection_id
+             AND m.provider_message_id=e.provider_message_id
           WHERE e.kind IN ('delivery_status', 'read_status')
             -- Each receipt is folded once. Re-folding one that has already
             -- been applied is how a correctly-ordered pair turns into a
@@ -710,6 +733,13 @@ export class ChannelDispatcherService {
         } catch (error) {
           await sql.query('ROLLBACK TO SAVEPOINT receipt_notice');
           notifyFailure = error;
+        }
+      }
+      if (revision !== undefined) {
+        if (receipts.rows.length < limit) {
+          await sql.query('DELETE FROM delivery_receipt_work WHERE tenant_id=$1 AND revision=$2', [tenantId, revision]);
+        } else {
+          await sql.query('UPDATE delivery_receipt_work SET scheduled_at=clock_timestamp() WHERE tenant_id=$1 AND revision=$2', [tenantId, revision]);
         }
       }
       return folded;
@@ -927,16 +957,17 @@ async function settleRecipient(
 async function reconcileHeldReceipts(
   sql: SqlExecutor,
   messageId: string,
+  connectionId: string,
   providerMessageId: string,
 ): Promise<void> {
   const held = await sql.query<{ incoming_state: DeliveryState; occurred_at: Date }>(
     `SELECT ${RECEIPT_STATE} AS incoming_state, e.occurred_at
        FROM inbound_events e
-      WHERE e.provider_message_id = $1 AND e.kind IN ('delivery_status', 'read_status')
+      WHERE e.provider_message_id = $1 AND e.connection_id = $2 AND e.kind IN ('delivery_status', 'read_status')
       -- The provider's order, with our own as the tie-break, so this and the
       -- sweep that may see the same receipts again reach the same answer.
       ORDER BY e.occurred_at, e.observed_at, e.id`,
-    [providerMessageId],
+    [providerMessageId, connectionId],
   );
   let fold: DeliveryFold | null = null;
   for (const receipt of held.rows) {
