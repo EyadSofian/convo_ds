@@ -946,6 +946,7 @@ function timelineView(state: AppState, live: LiveState, channel: string): Child 
       }),
     ]);
   }
+  const inferredReadIds = inferredWhatsAppReadIds(channel, timeline.value);
   const items: Child[] = [];
   let lastDay = '';
   for (const message of timeline.value) {
@@ -954,7 +955,7 @@ function timelineView(state: AppState, live: LiveState, channel: string): Child 
       items.push(h('div', { class: 'daysep', role: 'separator' }, [h('span', {}, [day])]));
       lastDay = day;
     }
-    items.push(messageBubble(state, message, channel));
+    items.push(messageBubble(state, message, channel, inferredReadIds.has(message.id)));
   }
   return h(
     'div',
@@ -989,7 +990,7 @@ function timelineView(state: AppState, live: LiveState, channel: string): Child 
   );
 }
 
-function messageBubble(state: AppState, message: TimelineMessage, channel: string): HTMLElement {
+function messageBubble(state: AppState, message: TimelineMessage, channel: string, inferredRead: boolean): HTMLElement {
   if (message.direction === 'reaction') {
     const removed = message.reaction_action === 'unreact';
     return h('article', { class: 'msg msg--reaction', 'data-message': message.id }, [
@@ -1036,7 +1037,7 @@ function messageBubble(state: AppState, message: TimelineMessage, channel: strin
     h('div', { class: 'msg__meta' }, [
       message.author_name ? h('span',{class:'msg__author'},[t(state,`أرسلها ${message.author_name}`,`Sent by ${message.author_name}`)]) : null,
       h('time', { datetime: message.at }, [clockTime(message.at, state.lang)]),
-      ...deliveryNote(state, message, channel),
+      ...deliveryNote(state, message, channel, inferredRead),
     ]),
     message.seen_by && message.seen_by.length > 0 ? h('div',{class:'msg__team-seen',title:message.seen_by.map(reader=>`${reader.name} · ${clockTime(reader.seenAt,state.lang)}`).join('\n')},[icon('eye',12),t(state,`شاهدها ${message.seen_by.map(reader=>reader.name).join('، ')}`,`Seen by ${message.seen_by.map(reader=>reader.name).join(', ')}`)]) : null,
   ]);
@@ -1106,18 +1107,48 @@ function trustedMetaImage(attachments: unknown): string | null {
  * `read` changes nothing for the agent reading this. It stays recorded, and the
  * person who has to explain it finds it on the label, not as a warning on the row.
  */
-function deliveryNote(state: AppState, message: TimelineMessage, channel: string): readonly Child[] {
+function inferredWhatsAppReadIds(channel: string | null, messages: readonly TimelineMessage[]): ReadonlySet<string> {
+  const inferredReadIds = new Set<string>();
+  if (channel !== 'whatsapp') return inferredReadIds;
+
+  let latestAcceptedOutbound: TimelineMessage | null = null;
+  for (const message of messages) {
+    if (message.direction === 'out') {
+      if (message.command_state === 'provider_accepted' && message.delivery_state !== 'failed') {
+        latestAcceptedOutbound = message;
+      }
+      continue;
+    }
+    if (message.direction !== 'in' || latestAcceptedOutbound === null) continue;
+
+    const sentAt = Date.parse(latestAcceptedOutbound.at);
+    const replyAt = Date.parse(message.at);
+    if (Number.isFinite(sentAt) && Number.isFinite(replyAt) && replyAt > sentAt) {
+      if (latestAcceptedOutbound.delivery_state !== 'read') inferredReadIds.add(latestAcceptedOutbound.id);
+      latestAcceptedOutbound = null;
+    }
+  }
+  return inferredReadIds;
+}
+
+function deliveryNote(state: AppState, message: TimelineMessage, channel: string, inferredRead: boolean): readonly Child[] {
   if (message.direction === 'in') {
     return [];
   }
   const parts: Child[] = [];
-  if (message.command_state !== null && !(message.command_state === 'provider_accepted' && message.delivery_state !== null)) {
+  if (message.command_state !== null && !(message.command_state === 'provider_accepted' && (message.delivery_state !== null || inferredRead))) {
     const label = channel === 'whatsapp' && message.command_state === 'provider_accepted'
       ? t(state, 'بانتظار تأكيد التسليم', 'Awaiting delivery confirmation')
       : phrase(state, COMMAND_LABEL, message.command_state);
     parts.push(h('span', { class: `msg__state msg__state--${message.command_state}` }, [label]));
   }
-  if (message.delivery_state !== null) {
+  if (inferredRead) {
+    parts.push(h('span', {
+      class: 'msg__delivery msg__delivery--read msg__delivery--inferred',
+      title: t(state, 'استُنتجت القراءة من رد العميل اللاحق؛ لم يصل إيصال قراءة من Meta.', 'Read inferred from the customer’s later reply; Meta did not send a read receipt.'),
+      'data-read-source': 'customer-reply',
+    }, [icon('checkDouble', 14), t(state, 'قُرئت', 'Read')]));
+  } else if (message.delivery_state !== null) {
     parts.push(
       h('span', {
         class: `msg__delivery msg__delivery--${message.delivery_state}`,
