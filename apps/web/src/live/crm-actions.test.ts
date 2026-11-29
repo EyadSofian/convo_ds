@@ -47,6 +47,21 @@ describe('CRM settings request lifecycle', () => {
     expect(app.state.live.crmSettings.status).toBe('idle');
   });
 
+  it('requests Inbox access explicitly and shows a separate one-time signing secret', async () => {
+    const app = setup();
+    app.state.dialogForm['crmInboxEnabled'] = 'yes';
+    app.state.dialogForm['crmWebhookUrl'] = ' https://crm.example.com/hooks ';
+    app.create.mockResolvedValue(ok({ key, token: 'one-time', webhookSecret: 'signing-secret' }));
+    await createCrmKey(app.context);
+    expect(app.create).toHaveBeenCalledWith('tenant', 'CRM', ['sender'], {
+      inboxEnabled: true, webhookUrl: 'https://crm.example.com/hooks',
+    });
+    expect(app.state.dialogForm).toEqual({ crmToken: 'one-time', crmWebhookSecret: 'signing-secret' });
+    app.state.dialogForm = { crmLabel: 'CRM', crmSender_sender: 'yes', crmInboxEnabled: 'yes' };
+    await createCrmKey(app.context);
+    expect(app.create).toHaveBeenLastCalledWith('tenant', 'CRM', ['sender'], { inboxEnabled: true });
+  });
+
   it('never reveals a key in a closed dialog or a different workspace', async () => {
     const app = setup();
     let complete!: (value: ApiResult<CreatedCrmKey>) => void;

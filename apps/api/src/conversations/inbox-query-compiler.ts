@@ -159,7 +159,7 @@ export function searchPredicate(search: string, add: (value: unknown) => string)
 export function readableScope(
   principal: Principal,
   add: (value: unknown) => string,
-  permission: 'conversation.read' | 'contact.read' | 'contact.export' = 'conversation.read',
+  permission: 'conversation.read' | 'conversation.reply' | 'conversation.assign' | 'contact.read' | 'contact.export' = 'conversation.read',
 ): string {
   const grant = principal.grants[permission] ?? 'none';
   if (grant === 'tenant') return 'TRUE';

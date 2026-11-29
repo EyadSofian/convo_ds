@@ -1,5 +1,7 @@
 import { CrmWhatsAppController } from './crm/crm-whatsapp.controller.js';
 import { CrmWhatsAppService } from './crm/crm-whatsapp.service.js';
+import { CrmInboxService } from './crm/crm-inbox.service.js';
+import { CrmWebhookService } from './crm/crm-webhook.service.js';
 import { TemplateLibraryController } from './channels/template-library.controller.js';
 import { TemplateLibraryService } from './channels/template-library.service.js';
 import {
@@ -240,6 +242,8 @@ export class ApiModule {
         ChannelDispatcherService,
         OutboundService,
         CrmWhatsAppService,
+        CrmInboxService,
+        CrmWebhookService,
         MembershipService,
         PermissionService,
         QuickReplyService,

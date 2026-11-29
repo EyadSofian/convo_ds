@@ -129,6 +129,8 @@ export interface CrmKey {
   readonly label: string;
   readonly connection_ids: readonly string[];
   readonly expires_at: string | null;
+  readonly inbox_enabled?: boolean;
+  readonly webhook_url?: string | null;
 }
 
 export interface CrmSettings {
@@ -140,6 +142,7 @@ export interface CrmSettings {
 export interface CreatedCrmKey {
   readonly key: CrmKey;
   readonly token: string;
+  readonly webhookSecret?: string;
 }
 
 export class PeopleApi {
@@ -149,8 +152,8 @@ export class PeopleApi {
     return this.client.get(`/tenants/${tenantId}/crm/whatsapp/settings`);
   }
 
-  createCrmKey(tenantId: string, label: string, connectionIds: readonly string[]): Promise<ApiResult<CreatedCrmKey>> {
-    return this.client.post(`/tenants/${tenantId}/crm/whatsapp/keys`, { body: { label, connectionIds } });
+  createCrmKey(tenantId: string, label: string, connectionIds: readonly string[], inbox?: { readonly inboxEnabled: true; readonly webhookUrl?: string }): Promise<ApiResult<CreatedCrmKey>> {
+    return this.client.post(`/tenants/${tenantId}/crm/whatsapp/keys`, { body: { label, connectionIds, ...inbox } });
   }
 
   revokeCrmKey(tenantId: string, id: string): Promise<ApiResult<undefined>> {

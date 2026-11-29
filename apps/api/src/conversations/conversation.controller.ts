@@ -1,4 +1,3 @@
-import { MAX_CHAT_FILE_BYTES } from '@convo/domain';
 import {
   Body,
   Controller,
@@ -25,10 +24,11 @@ import { ConversationService } from './conversation.service.js';
 import { LifecycleService } from './lifecycle.service.js';
 import type { LifecycleCommand } from './lifecycle.service.js';
 import { NoteService } from './note.service.js';
-import { isPriority, RoutingService } from './routing.service.js';
-import type { AssignmentCommand } from './routing.service.js';
+import { BULK_ASSIGNMENT_LIMIT, isPriority, RoutingService } from './routing.service.js';
+import type { AssignmentCommand, BulkAssignmentScope } from './routing.service.js';
 import { parseInboxQuery } from './inbox-query-request.js';
 import { convertVoice } from '../channels/voice-conversion.js';
+import { parseChatAttachment } from '../channels/chat-attachment-input.js';
 
 /**
  * Conversations: the queue, the list, the record, the timeline and the reply.
@@ -87,19 +87,9 @@ export class ConversationController {
     const session = await this.auth.authenticate(request.headers.cookie);
     this.auth.requireCsrf(session, request.headers.cookie, csrf);
     const target = await this.conversations.replyTarget(session, tenantId, conversationId);
-    const mimeType = request.headers['x-convo-file-type'];
-    const encodedName = request.headers['x-convo-file-name'];
-    if (!Buffer.isBuffer(body) || body.length === 0 || body.length > MAX_CHAT_FILE_BYTES ||
-      typeof mimeType !== 'string' || typeof encodedName !== 'string') {
-      throw new ApiHttpError(422, 'file_invalid', 'Choose a non-empty attachment and provide its file type and name.');
-    }
-    let filename: string;
-    // eslint-disable-next-line no-control-regex -- Strip control bytes before putting the name in a response header.
-    try { filename = decodeURIComponent(encodedName).replace(/[\x00-\x1f\x7f/\\]/g, '_').trim().slice(0, 180); }
-    catch { throw new ApiHttpError(422, 'file_invalid', 'The filename is invalid.'); }
-    if (filename === '') throw new ApiHttpError(422, 'file_invalid', 'The filename is invalid.');
+    const media = parseChatAttachment(body, request.headers['x-convo-file-type'], request.headers['x-convo-file-name']);
     const data = await this.outbound.queueMedia(session, tenantId, target.connectionId, target.resource,
-      conversationId, target.peerIdentity, request.headers['idempotency-key'], { data: body, filename, mimeType, isVoice: false });
+      conversationId, target.peerIdentity, request.headers['idempotency-key'], media);
     return { data, request_id: request.id };
   }
 
@@ -184,6 +174,31 @@ export class ConversationController {
   async inboxes(@Param('tenantId') tenantId: string, @Req() request: FastifyRequest) {
     const session = await this.auth.authenticate(request.headers.cookie);
     return { data: await this.conversations.inboxes(session, tenantId), request_id: request.id };
+  }
+
+  @Post('tenants/:tenantId/supervisor/assignments/preview')
+  @HttpCode(200)
+  async previewBulkAssignment(@Param('tenantId') tenantId: string, @Body() body: unknown, @Req() request: FastifyRequest) {
+    const session = await this.auth.authenticate(request.headers.cookie);
+    this.auth.requireCsrf(session, request.headers.cookie, request.headers['x-csrf-token']);
+    return { data: await this.routing.previewBulkAssignment(session, tenantId, bulkAssignmentScope(body)), request_id: request.id };
+  }
+
+  @Post('tenants/:tenantId/supervisor/assignments')
+  @HttpCode(200)
+  async applyBulkAssignment(@Param('tenantId') tenantId: string, @Body() body: unknown, @Req() request: FastifyRequest) {
+    const session = await this.auth.authenticate(request.headers.cookie);
+    this.auth.requireCsrf(session, request.headers.cookie, request.headers['x-csrf-token']);
+    const scope = bulkAssignmentScope(body);
+    const input = asObject(body)['items'];
+    if (!Array.isArray(input) || input.length < 1 || input.length > BULK_ASSIGNMENT_LIMIT) {
+      throw queryError('items', 'Review a batch of conversations before moving it.');
+    }
+    const items = input.map((item: unknown) => ({
+      id: bulkId(asObject(item)['id'], 'id'), version: expectedVersion(item),
+    }));
+    if (new Set(items.map((item) => item.id)).size !== items.length) throw queryError('items', 'Duplicate conversations.');
+    return { data: await this.routing.applyBulkAssignment(session, tenantId, scope, items), request_id: request.id };
   }
 
   /** The Unassigned queue, as projected cards. Never a transcript. */
@@ -847,6 +862,21 @@ function assignmentCommand(body: unknown): AssignmentCommand {
     return { kind: 'unassign' };
   }
   return { kind: 'assign', toMembershipId: requireText(value, 'assigneeMembershipId', 64) };
+}
+
+function bulkId(value: unknown, field: string): string {
+  const id = requireText(value, field, 36);
+  optionalUuid(id, field);
+  return id.toLowerCase();
+}
+
+function bulkAssignmentScope(body: unknown): BulkAssignmentScope {
+  const input = asObject(body);
+  const source = bulkId(input['source'], 'source');
+  const target = input['target'] === null ? null : bulkId(input['target'], 'target');
+  if (source === target) throw queryError('target', 'Choose a different agent.');
+  const inbox = input['inbox'] === undefined || input['inbox'] === null ? null : bulkId(input['inbox'], 'inbox');
+  return { source, target, inbox };
 }
 
 /**

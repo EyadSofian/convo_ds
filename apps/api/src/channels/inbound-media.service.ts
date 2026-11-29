@@ -1,10 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { ChannelKind } from '@convo/domain';
+import type { ChannelKind, SqlExecutor } from '@convo/domain';
 import { authorize } from '@convo/domain';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
 import { conversationEventBoundary } from '../conversations/event-boundary.js';
-import { readDetail } from '../conversations/record.js';
+import { readDetail, resourceOf } from '../conversations/record.js';
 import { ApiHttpError } from '../http-error.js';
 import { CHANNEL_TRANSPORT } from '../tokens.js';
 import type { ChannelTransportPort } from './channel-transport.js';
@@ -46,42 +46,43 @@ export class InboundMediaService {
   ): Promise<InboundMedia> {
     this.authorization.assertTenantId(conversationId);
     this.authorization.assertTenantId(eventId);
+    return this.authorization.withPrincipal(session, tenantId, async ({ sql, principal }) => {
+      const detail = await readDetail(sql, conversationId);
+      if (detail === null || !authorize(principal, 'conversation.read', resourceOf(detail)).allowed) throw unavailable();
+      return this.readAuthorized(sql, tenantId, detail.connectionId, conversationId, eventId, index);
+    });
+  }
+
+  async readAuthorized(sql: SqlExecutor, tenantId: string, connectionId: string, conversationId: string, eventId: string, index: string): Promise<InboundMedia> {
     const fetchMedia = this.transport.fetchInboundMedia;
     if (fetchMedia === undefined || !/^[0-9]{1,2}$/.test(index)) throw unavailable();
-    const fetched = await this.authorization.withPrincipal(session, tenantId, async ({ sql, principal }) => {
-      const detail = await readDetail(sql, conversationId);
-      if (detail === null || !authorize(principal, 'conversation.read', {
-        inboxId: detail.connectionId, ...(detail.teamId === null ? {} : { teamId: detail.teamId }),
-        assigneeMembershipId: detail.assigneeMembershipId, participantMembershipIds: detail.participantMembershipIds,
-      }).allowed) throw unavailable();
-      const rows = await sql.query<{ attachments: readonly { readonly providerId?: unknown; readonly mimeType?: unknown }[]; kind: ChannelKind }>(
-        `SELECT x.attachments, connection.kind
-           FROM inbound_events x
-           JOIN conversations c ON c.id = $2
-           JOIN channel_connections connection ON connection.id = x.connection_id
-          WHERE x.id = $1 AND x.kind IN ('message', 'echo')
-            AND ${conversationEventBoundary('c', 'x', 'x.occurred_at', { inboundOpeningEvent: true })}`,
-        [eventId, conversationId],
-      );
-      const row = rows.rows[0];
-      const attachment = row?.attachments[Number(index)];
-      const providerId = attachment?.providerId;
-      if (row === undefined || typeof providerId !== 'string' || providerId === '') throw unavailable();
-      const result = await this.credentials.withActive(
-        sql,
-        { tenantId, connectionId: detail.connectionId, purpose: 'access_token' },
-        (token) => fetchMedia.call(this.transport, row.kind, token, providerId),
-      );
-      return { result, declared: typeof attachment?.mimeType === 'string' ? attachment.mimeType : null };
-    });
-    if (fetched.result === null) throw unavailable();
-    if (!fetched.result.ok) {
-      throw new ApiHttpError(fetched.result.retryable ? 503 : 404, fetched.result.code, fetched.result.message);
+    const rows = await sql.query<{ attachments: readonly { readonly providerId?: unknown; readonly mimeType?: unknown }[]; kind: ChannelKind }>(
+      `SELECT x.attachments, connection.kind
+         FROM inbound_events x
+         JOIN conversations c ON c.id = $2
+         JOIN channel_connections connection ON connection.id = x.connection_id
+        WHERE x.id = $1 AND x.kind IN ('message', 'echo')
+          AND ${conversationEventBoundary('c', 'x', 'x.occurred_at', { inboundOpeningEvent: true })}`,
+      [eventId, conversationId],
+    );
+    const row = rows.rows[0];
+    const attachment = row?.attachments[Number(index)];
+    const providerId = attachment?.providerId;
+    if (row === undefined || typeof providerId !== 'string' || providerId === '') throw unavailable();
+    const result = await this.credentials.withActive(
+      sql,
+      { tenantId, connectionId, purpose: 'access_token' },
+      (token) => fetchMedia.call(this.transport, row.kind, token, providerId),
+    );
+    if (result === null) throw unavailable();
+    if (!result.ok) {
+      throw new ApiHttpError(result.retryable ? 503 : 404, result.code, result.message);
     }
     // What the provider declared when the message arrived, then what it answers
     // with now; parameters such as `codecs=opus` are for the player, not for this.
-    const mimeType = (fetched.declared ?? fetched.result.mimeType ?? '').split(';')[0]!.trim().toLowerCase();
+    const declared = typeof attachment?.mimeType === 'string' ? attachment.mimeType : null;
+    const mimeType = (declared ?? result.mimeType ?? '').split(';')[0]!.trim().toLowerCase();
     const inline = INLINE_MEDIA.test(mimeType);
-    return { data: fetched.result.data, mimeType: inline ? mimeType : 'application/octet-stream', inline };
+    return { data: result.data, mimeType: inline ? mimeType : 'application/octet-stream', inline };
   }
 }

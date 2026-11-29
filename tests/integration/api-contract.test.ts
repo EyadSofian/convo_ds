@@ -101,6 +101,13 @@ describe('pinned OpenAPI contract', () => {
         .map(([, operation]) => operation),
     );
     expect(operations.map((operation) => operation.operationId)).toEqual([
+      "previewSupervisorAssignments",
+      "applySupervisorAssignments",
+      "listCrmInboxConversations",
+      "getCrmInboxTranscript",
+      "sendCrmInboxText",
+      "sendCrmInboxAttachment",
+      "downloadCrmInboxAttachment",
       "login",
       "logout",
       "changePassword",

@@ -293,6 +293,11 @@ describe('automation, supervisor, label, and Inbox dispatch contracts', () => {
     expect(supervisorList).toHaveBeenCalledWith('tenant-1', agentId, expect.objectContaining({ cursor: null }));
     expect(supervisorWorkload).toHaveBeenCalledWith('tenant-1', agentId);
     expect(context.live.supervisorAgentId).toBe(agentId);
+    expect(await LIVE_ACTIONS['live-supervisor-bulk-open']?.(context, '')).toBe(true);
+    expect(state.dialog?.kind).toBe('bulk-assignment');
+    expect(await LIVE_ACTIONS['live-supervisor-bulk-preview']?.(context, '')).toBe(false);
+    expect(await LIVE_ACTIONS['live-supervisor-bulk-apply']?.(context, '')).toBe(false);
+    state.dialog = null;
     expect(await LIVE_ACTIONS['live-supervisor-open']?.(context, '')).toBe(true);
     expect(context.live.supervisorAgentId).toBeNull();
     expect(state.supervisorPickerOpen).toBe(false);

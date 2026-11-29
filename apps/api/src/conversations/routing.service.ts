@@ -14,6 +14,7 @@ import {
   authorize,
   checkHandoffAction,
   checkHandoffExpiry,
+  reachFor,
   settledStateOf,
 } from '@convo/domain';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
@@ -26,6 +27,8 @@ import { NotificationService } from '../notifications/notification.service.js';
 import { API_POOL } from '../tokens.js';
 import { denied, notFound, readDetail, recordParticipation, resourceOf } from './record.js';
 import type { ConversationDetail } from './record.js';
+import { readableScope } from './inbox-query-compiler.js';
+import { requireScopedSupervisorAgent } from './supervisor-directory.js';
 
 /**
  * Who a conversation belongs to, and how it changes hands.
@@ -60,6 +63,24 @@ import type { ConversationDetail } from './record.js';
 export type AssignmentCommand =
   | { readonly kind: 'assign'; readonly toMembershipId: string }
   | { readonly kind: 'unassign' };
+
+export interface BulkAssignmentScope {
+  readonly source: string;
+  readonly target: string | null;
+  readonly inbox: string | null;
+}
+
+export interface BulkAssignmentItem {
+  readonly id: string;
+  readonly version: number;
+}
+
+export const BULK_ASSIGNMENT_LIMIT = 100;
+
+/** An own-only target will own the conversation immediately after assignment. */
+export function assignmentReplyScope(grant: 'tenant' | 'scoped' | 'own'): 'tenant' | 'scoped' {
+  return grant === 'own' ? 'scoped' : grant;
+}
 
 export interface HandoffRow {
   readonly id: string;
@@ -177,6 +198,66 @@ export class RoutingService {
         command.kind === 'assign' ? 'assign' : 'unassign',
       );
       return requireConversation(sql, conversationId);
+    });
+  }
+
+  async previewBulkAssignment(session: AuthenticatedSession, tenantId: string, scope: BulkAssignmentScope) {
+    return this.authorization.authorized(session, tenantId, 'conversation.assign', async ({ sql, principal }) => {
+      await requireScopedSupervisorAgent(sql, principal, scope.source);
+      const values: unknown[] = [scope.source, scope.inbox, BULK_ASSIGNMENT_LIMIT];
+      const add = (value: unknown): string => { values.push(value); return `$${values.length}`; };
+      const visible = readableScope(principal, add);
+      const writable = readableScope(principal, add, 'conversation.assign');
+      let destination = 'TRUE';
+      if (scope.target !== null) {
+        const candidate = await loadPrincipalForMembership(sql, scope.target);
+        if (candidate === null) throw ineligible();
+        const grant = reachFor(candidate, 'conversation.reply');
+        if (grant === 'none') throw ineligible();
+        // Preview the access they would have after becoming the assignee.
+        destination = readableScope({ ...candidate, grants: { 'conversation.reply': assignmentReplyScope(grant) } }, add, 'conversation.reply');
+      }
+      const rows = await sql.query<BulkAssignmentItem & { total: number; eligible: number }>(
+        `WITH source AS (
+           SELECT c.id,c.version, (${destination}) IS TRUE AS eligible
+             FROM conversations c
+            WHERE c.assignee_membership_id=$1 AND ($2::uuid IS NULL OR c.connection_id=$2)
+              AND c.status IN ('open','pending','snoozed') AND c.deleted_at IS NULL AND ${visible} AND ${writable}
+         ), counts AS (
+           SELECT count(*)::int AS total, count(*) FILTER (WHERE eligible)::int AS eligible FROM source
+         )
+         SELECT batch.id::text,batch.version,counts.total,counts.eligible
+           FROM counts LEFT JOIN LATERAL (SELECT id,version FROM source WHERE eligible ORDER BY id LIMIT $3) batch ON true
+          ORDER BY batch.id`, values,
+      );
+      const counts = requireRow(rows.rows, 'Assignment preview count missing.');
+      return {
+        eligible: counts.eligible, incompatible: counts.total - counts.eligible,
+        items: rows.rows.filter((row) => row.id !== null).map(({ id, version }) => ({ id, version })),
+      };
+    });
+  }
+
+  async applyBulkAssignment(session: AuthenticatedSession, tenantId: string, scope: BulkAssignmentScope, items: readonly BulkAssignmentItem[]) {
+    return this.authorization.authorized(session, tenantId, 'conversation.assign', async ({ sql, principal }) => {
+      await requireScopedSupervisorAgent(sql, principal, scope.source);
+      const ids = items.map((item) => item.id);
+      await sql.query('SELECT id FROM conversations WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE', [ids]);
+      if (scope.target !== null) await requireScopedSupervisorAgent(sql, principal, scope.target);
+      const candidate = scope.target === null ? null : await loadPrincipalForMembership(sql, scope.target);
+      if (scope.target !== null && candidate === null) throw ineligible();
+      for (const item of items) {
+        const detail = await requireConversation(sql, item.id);
+        requireAssignAuthority(principal, detail);
+        if (!authorize(principal, 'conversation.read', resourceOf(detail)).allowed) throw denied();
+        if (detail.assigneeMembershipId !== scope.source || detail.version !== item.version
+            || (scope.inbox !== null && detail.connectionId !== scope.inbox)
+            || !['open', 'pending', 'snoozed'].includes(detail.status)) throw versionConflict();
+        if (candidate !== null && !canWork(candidate, detail)) throw ineligible();
+        await this.moveAssignee(sql, tenantId, detail, item.version, scope.target, principal.membershipId,
+          scope.target === null ? 'unassign' : 'assign');
+      }
+      return { moved: items.length };
     });
   }
 

@@ -23,9 +23,14 @@ export async function createCrmKey(context: LiveContext): Promise<void> {
     .filter((sender) => state.dialogForm[`crmSender_${sender.id}`] === 'yes')
     .map((sender) => sender.id);
   if (label === '' || ids.length === 0) return;
-  await mutateKey(context, 'crm-create', (tenant) => live.api.createCrmKey(tenant, label, ids), ({ token }) => {
+  const webhookUrl = (state.dialogForm['crmWebhookUrl'] ?? '').trim();
+  const inbox = state.dialogForm['crmInboxEnabled'] === 'yes'
+    ? { inboxEnabled: true as const, ...(webhookUrl === '' ? {} : { webhookUrl }) } : undefined;
+  await mutateKey(context, 'crm-create', (tenant) => inbox === undefined
+    ? live.api.createCrmKey(tenant, label, ids)
+    : live.api.createCrmKey(tenant, label, ids, inbox), ({ token, webhookSecret }) => {
     // Closing the dialog discards the one-time secret.
-    state.dialogForm = { crmToken: token };
+    state.dialogForm = { crmToken: token, ...(webhookSecret === undefined ? {} : { crmWebhookSecret: webhookSecret }) };
   });
 }
 

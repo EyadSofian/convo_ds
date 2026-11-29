@@ -2,14 +2,15 @@
 
 Version 1 · Server-to-server integration
 
-The CRM selects a WhatsApp sender and sends an approved template through Omni. Omni records the message in the corresponding Inbox conversation and returns IDs and status the CRM can attach to its case, lead, or activity.
+The CRM can send approved WhatsApp templates through Omni and track their delivery. With Inbox access, it can also read authorized conversations, receive new customer messages by webhook, and reply with text or attachments during an open WhatsApp customer service window.
 
 ## Setup
 
 1. In Omni, open **Settings → WhatsApp CRM connection**. Copy the Workspace ID and ask an authorized admin to create a key selecting the permitted WhatsApp senders.
 2. Save the key in the CRM server's secret store. The key is shown once and stays valid until revoked, subject to the issuing admin’s access. Existing keys that were still valid at the update keep the same token without an expiry date. Keep it out of browsers, spreadsheets, URLs, client logs and support tickets.
-3. Call the API over HTTPS with `Authorization: Bearer <CRM_KEY>`. No Omni login cookie, CSRF header, or Meta access token is needed. Use `Content-Type: application/json` for POST.
-4. Verify that the required WhatsApp numbers are connected, webhook subscriptions are active, and templates are synchronized. If a sender's displayed phone number is missing, an admin can use **Channels → Verify connection** to refresh it. Use the sender's Omni `id` for API calls. The Meta `phoneNumberId` is a separate identifier.
+3. For Inbox access, enable **Templates, conversation history and replies** when creating the key. To receive callbacks, enter the CRM’s public HTTPS URL and securely save the separate signing secret shown at creation. Existing template keys retain their original access.
+4. Call the API over HTTPS with `Authorization: Bearer <CRM_KEY>`. No Omni login cookie, CSRF header, or Meta access token is needed. Use `Content-Type: application/json` for POST.
+5. Verify that the required WhatsApp numbers are connected, webhook subscriptions are active, and templates are synchronized. If a sender's displayed phone number is missing, an admin can use **Channels → Verify connection** to refresh it. Use the sender's Omni `id` for API calls. The Meta `phoneNumberId` is a separate identifier.
 
 Production base URL:
 
@@ -28,6 +29,11 @@ Import `crm-whatsapp.openapi.json` into Postman or your OpenAPI client and set t
 | POST | `/lookup` | Matched Omni contact and current conversations with the allowed senders |
 | POST | `/messages` | Queues one template and returns the contact, conversation and outward message IDs |
 | GET | `/messages/{messageId}` | Current dispatch, delivery and conversation status for a message created by this key |
+| GET | `/conversations` | Inbox conversations on the key’s selected lines |
+| GET | `/conversations/{conversationId}/messages` | Message history, attachment metadata, and WhatsApp service window |
+| POST | `/conversations/{conversationId}/messages` | Queue a text reply inside the service window |
+| POST | `/conversations/{conversationId}/attachments` | Queue a file reply inside the service window |
+| GET | `/conversations/{conversationId}/messages/{messageId}/attachments/{source}/{index}` | Download attachment bytes |
 
 Success returns `{"data": ..., "request_id": "..."}`. Keep `request_id` for support. Dates use UTC ISO 8601.
 
@@ -130,7 +136,41 @@ curl --fail-with-body "$OMNI_CRM_BASE/messages/$OMNI_MESSAGE_ID" \
 | `queuedAt`, `settledAt` | Queue and final command timestamps |
 | `conversationId` | Link to `https://omnichannel.berlitzdigitalschool-eg.com/#/inbox/{conversationId}` for a permitted Omni operator |
 
-Poll every 5–10 seconds during dispatch, then back off for delivery/read status. Aggregate traffic from one client IP is limited to 300 requests per minute. Honor `Retry-After` on 429. This integration exposes polling, not a CRM callback or a transcript. During key rotation use the old key to finish polling its outstanding messages until you revoke it.
+Poll every 5–10 seconds during dispatch, then back off for delivery/read status. Aggregate traffic from one client IP is limited to 300 requests per minute. Honor `Retry-After` on 429. During key rotation use the old key to finish polling its outstanding messages until you revoke it.
+
+## Read and reply in Inbox
+
+List conversations with `GET /conversations`. Add `?connectionId={senderId}` to restrict the results to one line. Follow `nextCursor` using `?cursor=...` until it is null. Each page has up to 50 conversations. Repeat from the first page for a fresh directory view.
+
+Use `GET /conversations/{conversationId}/messages` to get the latest 50 messages in chronological order. Pass its `nextCursor` to obtain older messages. The response includes inbound and outbound messages, `serviceWindow.open`, `serviceWindow.expiresAt`, and attachment references. Keep the message ID, direction, timestamps and delivery state in the CRM. Attachment metadata contains `source` and `index` for the authenticated download route. Files stored by Meta are available while Meta retains them.
+
+```bash
+curl --fail-with-body "$OMNI_CRM_BASE/conversations/$OMNI_CONVERSATION_ID/messages" \
+  -H "Authorization: Bearer $OMNI_CRM_KEY" -H 'Content-Type: application/json' \
+  -d '{"clientMessageId":"crm-reply-000042","text":"Thanks for your message. How can we help?"}'
+
+curl --fail-with-body "$OMNI_CRM_BASE/conversations/$OMNI_CONVERSATION_ID/attachments" \
+  -H "Authorization: Bearer $OMNI_CRM_KEY" \
+  -H 'Content-Type: application/vnd.convo.chat-file' \
+  -H 'Idempotency-Key: crm-file-000043' \
+  -H 'X-Convo-File-Type: application/pdf' \
+  -H 'X-Convo-File-Name: information.pdf' \
+  --data-binary @information.pdf
+```
+
+Use a stable unique ID for each reply. File MIME types and size limits follow Omni WhatsApp chat. A 202 queues the reply. A 422 with `outside_service_window` means the CRM should offer the existing approved-template flow. Omni rechecks the window at dispatch. Both paths respect recorded opt-outs.
+
+The CRM server holds the key and enforces which employees can see or reply to each thread. Omni binds calls to the selected WhatsApp lines and the issuing admin’s current permissions. Log the employee and command ID in the CRM for staff attribution. Inbox API access is opt-in per key.
+
+## Inbound webhook
+
+Omni POSTs `whatsapp.message.received` for new live customer messages on the selected lines. Use the transcript endpoint for previously synced messages. The body includes the stable event `id`, ISO `occurredAt`, and `data` with `conversationId`, `connectionId`, `contactId` and `message`. `message` includes `id`, `direction`, `at`, `type`, `text`, and `attachments`. The webhook sends attachment references. Fetch the bytes via the authenticated download route.
+
+1. Read the raw request body as bytes. Read `X-Omni-Event-Id`, `X-Omni-Timestamp` (Unix seconds), and `X-Omni-Signature`.
+2. Compute HMAC-SHA256 with the signing secret as a UTF-8 string. The signed bytes are the timestamp, a literal period, and the raw body. Compare `sha256=<lowercase hex digest>` in constant time. Reject invalid signatures and timestamps outside your replay window, such as five minutes.
+3. Store or enqueue the event once by `id`, then return 2xx promptly. Retries may repeat events and events may arrive out of order. Each attempt has a fresh timestamp and signature.
+
+The callback must be reachable on a public IPv4 HTTPS hostname on port 443. Redirects are treated as failures. Failed deliveries retry up to eight attempts with exponential backoff. Use conversation history to recover after an outage or a callback configuration change. To change the URL or signing secret, create a new key and revoke the old one after the CRM switches.
 
 ## Failure handling
 
@@ -141,7 +181,8 @@ Poll every 5–10 seconds during dispatch, then back off for delivery/read statu
 | 403 | The current access rules deny this send or template |
 | 404 | Use a sender, contact or message visible to this key |
 | 409 | Check `error.code`. Refresh the catalogue for `template_not_sendable`, fix the channel for `channel_not_ready`, resolve identity conflicts, or recalculate the expected conversation after `conversation_mismatch`. Stop on `consent_withdrawn` |
-| 422 | Fix required template values, or select a supported template |
+| 413 | Use a smaller attachment |
+| 422 | Check the service window, file type, or template values |
 | 429 | Wait at least `Retry-After` seconds and back off |
 | 5xx / network timeout | Retry with the same key, identical body and same `clientMessageId` |
 
@@ -153,3 +194,4 @@ Errors return `{"error":{"code":"…","message":"…","request_id":"…","detail
 - With an opted-in test number, send from Sales and verify the template appears in its Inbox conversation. Poll until a provider status arrives.
 - Repeat the exact request and confirm the same IDs return. Send a separate activity from Operations and confirm a separate conversation on that line with the same contact.
 - Test a new number, a known contact, an invalid template, a line outside the key, and revocation. Send test messages only to approved test recipients.
+- With an Inbox key and test endpoint, send a customer test message to the selected line. Verify a signed callback, fetch the transcript and media, and queue both text and a file. Verify an expired window and a line outside the key are refused.

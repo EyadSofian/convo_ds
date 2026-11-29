@@ -38,6 +38,38 @@ function healthy(id = 'cn-1', status: ChannelConnection['status'] = 'healthy'): 
 }
 
 describe('renderDialog', () => {
+  it('shows the bulk move totals and requires a reviewed target', () => {
+    const state = base();
+    state.live.supervisorAgentId = 'source';
+    state.live.supervisorAgents = ready([
+      { membershipId: 'source', name: 'Source', email: 'source@example.test', teams: [] },
+      { membershipId: 'target', name: 'Target', email: 'target@example.test', teams: [] },
+    ], 1);
+    const dialog = () => open(state, 'bulk-assignment', 'source');
+    const confirm = () => dialog().querySelector<HTMLButtonElement>('[data-act="live-supervisor-bulk-apply"]');
+    expect(dialog().textContent).toContain('Current assignee Source');
+    expect(dialog().textContent).toContain('Unassigned');
+    expect(confirm()?.disabled).toBe(true);
+    state.dialogForm['bulkAssignmentTarget'] = 'target';
+    state.bulkAssignmentPreview = { scope: { source: 'source', target: 'target', inbox: null },
+      preview: { eligible: 2, incompatible: 1, items: [{ id: 'thread', version: 3 }] } };
+    expect(dialog().textContent).toContain('1 of 2 eligible conversations');
+    expect(dialog().textContent).toContain('1 conversations are outside');
+    expect(confirm()?.disabled).toBe(false);
+    state.bulkAssignmentPreview = { ...state.bulkAssignmentPreview, preview: { eligible: 0, incompatible: 0, items: [] } };
+    expect(confirm()?.disabled).toBe(true);
+    state.live.supervisorAgents = { status: 'idle' };
+    expect(dialog().textContent).not.toContain('Current assignee');
+  });
+
+  it('shows webhook setup for Inbox keys and keeps the signing secret in the creation dialog', () => {
+    const state = base();
+    state.dialogForm['crmInboxEnabled'] = 'yes';
+    expect(open(state, 'crm-key').textContent).toContain('Inbound webhook URL');
+    state.dialogForm = { crmToken: 'test-token', crmWebhookSecret: 'test-signing-secret' };
+    expect(open(state, 'crm-key').querySelector<HTMLInputElement>('[aria-label="Webhook signing secret"]')?.value).toBe('test-signing-secret');
+  });
+
   it('offers scoped quick WhatsApp numbers and approved templates without channel-management state', () => {
     const state = base();
     state.live.quickWhatsAppOptions = ready({

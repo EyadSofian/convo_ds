@@ -1,4 +1,5 @@
 import { createCrmKey, loadCrmSettings, revokeCrmKey } from './crm-actions.js';
+import { applyBulkAssignment, openBulkAssignment, previewBulkAssignment } from './bulk-assignment.js';
 import { rememberEmoji } from '../ui/emoji-data.js';
 import { sendAttachment } from './chat-attachment.js';
 import { editTemplateAccess, pickLibraryResults, openTemplateLibrary, saveTemplateAccess } from './template-library.js';
@@ -794,6 +795,9 @@ export const LIVE_ACTIONS: Readonly<Record<string, LiveHandler>> = {
     return true;
   },
   'live-supervisor-agent': async (context, arg) => loadSupervisorInbox(context, arg),
+  'live-supervisor-bulk-open': async (context) => openBulkAssignment(context),
+  'live-supervisor-bulk-preview': async (context) => previewBulkAssignment(context),
+  'live-supervisor-bulk-apply': async (context) => applyBulkAssignment(context),
   'live-supervisor-export-customers': async (context) => {
     const agentId = context.live.supervisorAgentId;
     const inboxId = assignedExportInbox(context.live.inboxQuery);
