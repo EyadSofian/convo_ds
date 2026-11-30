@@ -210,7 +210,7 @@ function leadSheetCard(state: AppState): HTMLElement {
         `Import is paused until the errors below are fixed. ${preview.validLeads} unique numbers were recognized. Ready will update after all blocking errors are corrected.`))
       : null,
     preview !== null && preview.readyToSend > 0 && preview.invalidMobileNumbers > 0
-      ? notice('warning', 'status', t(state,
+      ? notice('warning', 'alert', t(state,
         `هيتم تخطّي ${formatNumber(preview.invalidMobileNumbers, state.lang)} من الصفوف فيها أرقام غير صالحة. الحملة هتكمّل بالصفوف الجاهزة.`,
         `Rows with invalid mobile numbers will be skipped (${formatNumber(preview.invalidMobileNumbers, state.lang)}). The broadcast can continue with the ready leads.`))
       : null,
