@@ -281,6 +281,9 @@ export {
 
 /* ------------------------------------------------------------- campaigns -- */
 
+/** Maximum number of rows in a WhatsApp campaign lead sheet. */
+export const MAX_CAMPAIGN_LEAD_ROWS = 1000;
+
 export {
   applyCampaignTrigger,
   campaignEditTarget,

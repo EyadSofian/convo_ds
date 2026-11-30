@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { authorize, normalizeSearchText } from '@convo/domain';
+import { authorize, MAX_CAMPAIGN_LEAD_ROWS, normalizeSearchText } from '@convo/domain';
 import type { SqlExecutor } from '@convo/domain';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { AuthorizationService, loadPrincipalForMembership } from '../authorization/authorization.service.js';
@@ -81,8 +81,8 @@ export function parseLeadImport(body: unknown): LeadImportInput {
   const value = body as Record<string, unknown>;
   if (typeof value['connectionId'] !== 'string' || !UUID.test(value['connectionId']) ||
       typeof value['campaignName'] !== 'string' || value['campaignName'].trim().length < 1 || value['campaignName'].length > 160 ||
-      !Array.isArray(value['rows']) || value['rows'].length < 1 || value['rows'].length > 500) {
-    throw invalid('Choose a WhatsApp connection, campaign name and 1–500 lead rows.');
+      !Array.isArray(value['rows']) || value['rows'].length < 1 || value['rows'].length > MAX_CAMPAIGN_LEAD_ROWS) {
+    throw invalid(`Choose a WhatsApp connection, campaign name and 1–${MAX_CAMPAIGN_LEAD_ROWS} lead rows.`);
   }
   const fields = ['leadName', 'mobile', 'courseName', 'label', 'assignTo', 'campaignName'] as const;
   const rows: LeadImportRow[] = value['rows'].map((candidate: unknown) => {
@@ -131,7 +131,7 @@ export class CampaignLeadImportService {
           FROM campaign_leads l JOIN contacts c ON c.id=l.contact_id
           JOIN labels lab ON lab.id=l.label_id
           LEFT JOIN memberships m ON m.id=l.assigned_membership_id
-         WHERE l.campaign_id=$1 ORDER BY l.imported_at,l.id LIMIT 500`, [campaignId])).rows;
+         WHERE l.campaign_id=$1 ORDER BY l.imported_at,l.id LIMIT $2`, [campaignId, MAX_CAMPAIGN_LEAD_ROWS])).rows;
     });
   }
 
