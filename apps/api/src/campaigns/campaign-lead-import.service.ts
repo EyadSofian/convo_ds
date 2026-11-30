@@ -198,17 +198,21 @@ export class CampaignLeadImportService {
       if (found === undefined || found.connection_id !== input.connectionId) throw invalid('The campaign and WhatsApp number do not match.');
       if (found.control_state !== 'draft') throw new ApiHttpError(409, 'campaign_not_draft', 'Only a draft campaign can import leads.');
       if (found.name !== input.campaignName) throw invalid('The sheet Campaign Name must match the broadcast name.');
+      const validRows = input.rows.flatMap((row) => {
+        const mobile = normalizeLeadMobile(row.mobile);
+        return mobile === null ? [] : [{ row, mobile }];
+      });
       const already = await sql.query<{ mobile: string; contact_id: string }>(
         `SELECT mobile,contact_id::text FROM campaign_leads WHERE campaign_id=$1 ORDER BY mobile`, [campaignId]);
       if (already.rows.length > 0) {
-        const requested = [...new Set(input.rows.map((row) => normalizeLeadMobile(row.mobile)).filter((mobile): mobile is string => mobile !== null))].sort();
+        const requested = [...new Set(validRows.map(({ mobile }) => mobile))].sort();
         if (requested.length !== already.rows.length || requested.some((mobile, index) => mobile !== already.rows[index]!.mobile)) {
           throw new ApiHttpError(409, 'campaign_leads_already_imported', 'This campaign already has another imported audience. Create a new broadcast for a new sheet.');
         }
         return { preview: await inspect(sql, tenantId, input), contactIds: already.rows.map((row) => row.contact_id) };
       }
       const preview = await inspect(sql, tenantId, input);
-      if (preview.issues.some((issue) => issue.code !== 'duplicate') || preview.readyToSend === 0) {
+      if (preview.readyToSend === 0) {
         throw new ApiHttpError(422, 'lead_import_invalid', 'Fix the invalid lead rows before sending.', preview.issues.map((issue) => ({ field: `rows[${issue.row - 2}]`, code: issue.code, message: issue.message })));
       }
       const people = await assignees(sql);
@@ -216,7 +220,7 @@ export class CampaignLeadImportService {
       const contactIds: string[] = [];
       // Stable lock order serializes concurrent imports of the same phone and
       // prevents a pair of overlapping sheets from deadlocking.
-      const ordered = input.rows.map((row) => ({ row, mobile: normalizeLeadMobile(row.mobile)! }))
+      const ordered = validRows
         .filter(({ mobile }) => { if (seen.has(mobile)) return false; seen.add(mobile); return true; })
         .sort((a, b) => a.mobile.localeCompare(b.mobile));
       for (const { row, mobile } of ordered) {
@@ -255,10 +259,11 @@ export class CampaignLeadImportService {
   }
 
   private async requireImportPermissions(sql: SqlExecutor, session: AuthenticatedSession, input: LeadImportInput): Promise<void> {
-    if (input.rows.some((row) => row.assignTo !== '')) {
+    const validRows = input.rows.filter((row) => normalizeLeadMobile(row.mobile) !== null);
+    if (validRows.some((row) => row.assignTo !== '')) {
       await this.authorization.requirePermission(sql, session, 'conversation.assign', { inboxId: input.connectionId });
     }
-    const names = [...new Set(input.rows.map((row) => row.label.toLocaleLowerCase()).filter(Boolean))];
+    const names = [...new Set(validRows.map((row) => row.label.toLocaleLowerCase()).filter(Boolean))];
     const found = await sql.query<{ name: string }>(
       `SELECT lower(name) AS name FROM labels WHERE state='active' AND lower(name)=ANY($1::text[])`, [names]);
     if (found.rows.length < names.length) await this.authorization.requirePermission(sql, session, 'catalog.manage');
@@ -309,19 +314,19 @@ async function inspect(sql: SqlExecutor, tenantId: string, input: LeadImportInpu
   let duplicate = 0;
   for (const [index, row] of input.rows.entries()) {
     const number = index + 2;
-    const required = { 'Lead Name': row.leadName, Mobile: row.mobile, Label: row.label, 'Campaign Name': row.campaignName };
+    const mobile = normalizeLeadMobile(row.mobile);
+    if (mobile === null) {
+      invalidMobile += 1;
+      issues.push({ row: number, code: 'mobile', message: `Row ${number}: Mobile ${JSON.stringify(row.mobile)} will be skipped because it could not be read as a phone number. Use an 11-digit Egyptian 01… number or an international +country-code number. Check for missing digits, letters or Excel scientific notation.` });
+      continue;
+    }
+    const required = { 'Lead Name': row.leadName, Label: row.label, 'Campaign Name': row.campaignName };
     const missingFields = Object.entries(required).filter(([, value]) => value === '').map(([field]) => field);
     if (missingFields.length > 0) {
       missing += 1; issues.push({ row: number, code: 'missing', message: `Row ${number}: fill in ${missingFields.join(', ')}.` }); continue;
     }
     if (row.leadName.length > 200 || row.courseName.length > 160 || row.label.length > 60 || row.campaignName.length > 160) {
       issues.push({ row: number, code: 'length', message: `Row ${number}: a value is too long.` }); continue;
-    }
-    const mobile = normalizeLeadMobile(row.mobile);
-    if (mobile === null) {
-      invalidMobile += 1;
-      issues.push({ row: number, code: 'mobile', message: `Row ${number}: Mobile ${JSON.stringify(row.mobile)} could not be read as a phone number. Use an 11-digit Egyptian 01… number or an international +country-code number. Check for missing digits, letters or Excel scientific notation.` });
-      continue;
     }
     if (seen.has(mobile)) { duplicate += 1; issues.push({ row: number, code: 'duplicate', message: `Row ${number}: this mobile already occurs in the sheet and will be skipped.` }); continue; }
     seen.add(mobile);
@@ -346,7 +351,7 @@ async function inspect(sql: SqlExecutor, tenantId: string, input: LeadImportInpu
   const ready = seen.size;
   return { totalRows: input.rows.length, validLeads: ready, newContacts: ready - existing, existingContacts: existing,
     duplicateLeads: duplicate, invalidMobileNumbers: invalidMobile, missingRequiredFields: missing,
-    readyToSend: issues.some((issue) => issue.code !== 'duplicate') ? 0 : ready, assignments, issues };
+    readyToSend: issues.some((issue) => issue.code !== 'duplicate' && issue.code !== 'mobile') ? 0 : ready, assignments, issues };
 }
 
 async function ensureLabel(sql: SqlExecutor, tenantId: string, name: string): Promise<string> {

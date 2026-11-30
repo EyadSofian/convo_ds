@@ -204,10 +204,15 @@ function leadSheetCard(state: AppState): HTMLElement {
     upload?.error ? notice('danger', 'alert', upload.error) : null,
     preview === null ? null : h('div', { class: 'broadcast__import-stats', 'aria-live': 'polite' }, stats.map(([label, count]) =>
       h('div', {}, [h('strong', {}, [formatNumber(count, state.lang)]), h('span', {}, [label])]))),
-    preview !== null && preview.readyToSend === 0 && preview.issues.some((issue) => issue.code !== 'duplicate')
+    preview !== null && preview.readyToSend === 0
       ? notice('warning', 'alert', t(state,
         `استيراد الملف متوقف لحين تصحيح الأخطاء أدناه. تم التعرف على ${preview.validLeads} رقمًا فريدًا، لكن لن يصبح الملف جاهزًا حتى تنتهي الأخطاء.`,
         `Import is paused until the errors below are fixed. ${preview.validLeads} unique numbers were recognized. Ready will update after all blocking errors are corrected.`))
+      : null,
+    preview !== null && preview.readyToSend > 0 && preview.invalidMobileNumbers > 0
+      ? notice('warning', 'alert', t(state,
+        `هيتم تخطّي ${formatNumber(preview.invalidMobileNumbers, state.lang)} من الصفوف فيها أرقام غير صالحة. الحملة هتكمّل بالصفوف الجاهزة.`,
+        `Rows with invalid mobile numbers will be skipped (${formatNumber(preview.invalidMobileNumbers, state.lang)}). The broadcast can continue with the ready leads.`))
       : null,
     preview?.issues.length ? h('div', { class: 'broadcast__import-issues', role: 'status' }, preview.issues.map((issue) => h('p', {}, [issue.message]))) : null,
     preview?.assignments?.length ? h('div', { class: 'broadcast__assignments' }, [
