@@ -1,3 +1,4 @@
+import { MAX_CAMPAIGN_LEAD_ROWS } from '@convo/domain';
 import type { unzipSync as UnzipSync } from 'fflate';
 
 /** Broadcast lead rows use an empty course name when the sheet has no course. */
@@ -41,7 +42,9 @@ export async function parseLeadSheet(file: Pick<File, 'name' | 'size' | 'text' |
     return { ok: false, message: 'Expected columns in order: Lead Name, Mobile, optional Course Name, Label, optional Assign To, Campaign Name.' };
   }
   const data = table.filter((row) => row.some((cell) => cell.trim() !== ''));
-  if (data.length === 0 || data.length > 500) return { ok: false, message: 'Import between 1 and 500 leads per file.' };
+  if (data.length === 0 || data.length > MAX_CAMPAIGN_LEAD_ROWS) {
+    return { ok: false, message: `Import between 1 and ${MAX_CAMPAIGN_LEAD_ROWS} leads per file.` };
+  };
   if (data.some((row) => row.length > headers.length)) return { ok: false, message: 'A row has more columns than the header.' };
   const cell = (row: readonly string[], column: string): string => row[header.indexOf(column.toLowerCase())]?.trim() ?? '';
   return { ok: true, rows: data.map((row) => ({
@@ -130,7 +133,7 @@ function xlsxRows(bytes: Uint8Array, unzipSync: typeof UnzipSync): string[][] {
       if (text.trim() !== '') cells[column - 1] = text;
     }
     result.push(cells);
-    if (result.length > 501) throw new Error('Too many rows');
+    if (result.length > MAX_CAMPAIGN_LEAD_ROWS + 1) throw new Error('Too many rows');
   }
   return result;
 }

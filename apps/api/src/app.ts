@@ -62,6 +62,15 @@ export async function createApiApplication(
     trustProxy: trustProxyHops(config.trustedProxyHops),
     genReqId: requestIdFor,
   });
+  // 1,000 rows can exceed the JSON parser's default cap, especially with
+  // Arabic text. This cap allows six 200-character cells per row even with JSON escapes.
+  const leadImportPaths = new Set([
+    '/api/v1/tenants/:tenantId/campaigns/lead-import-preview',
+    '/api/v1/tenants/:tenantId/campaigns/:campaignId/leads/import',
+  ]);
+  adapter.getInstance().addHook('onRoute', (route) => {
+    if (leadImportPaths.has(route.url)) route.bodyLimit = 8 * 1024 * 1024;
+  });
   attachRouteInventory(adapter.getInstance());
   // Our own JSON parser, and Nest's turned off. The webhook routes authenticate
   // on the exact bytes, and Nest's parser hands a route a parsed object with the

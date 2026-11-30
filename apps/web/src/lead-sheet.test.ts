@@ -16,10 +16,24 @@ describe('broadcast lead sheet', () => {
     const wide = `${headers.join(',')}\n${['Mona', '01012345678', 'PMP', 'PMP', '', 'October', 'extra'].join(',')}`;
     expect(await parseLeadSheet({ ...file('leads.csv', strToU8(wide)), size: 2_000_001 })).toMatchObject({ ok: false, message: 'Use a file smaller than 2 MB.' });
     expect(await parseLeadSheet(file('leads.xls', strToU8(wide)))).toMatchObject({ ok: false, message: 'Choose an .xlsx or .csv file.' });
-    expect(await parseLeadSheet(file('leads.csv', strToU8(`${headers.join(',')}\n`)))).toMatchObject({ ok: false, message: 'Import between 1 and 500 leads per file.' });
+    expect(await parseLeadSheet(file('leads.csv', strToU8(`${headers.join(',')}\n`)))).toMatchObject({ ok: false, message: 'Import between 1 and 1000 leads per file.' });
     expect(await parseLeadSheet(file('leads.csv', strToU8('')))).toMatchObject({ ok: false, message: expect.stringContaining('Expected columns') });
     expect(await parseLeadSheet(file('leads.csv', strToU8(wide)))).toMatchObject({ ok: false, message: 'A row has more columns than the header.' });
-    expect(await parseLeadSheet(file('leads.csv', strToU8(`${headers.join(',')}\n${'Mona,01012345678,PMP,PMP,,October\n'.repeat(501)}`)))).toMatchObject({ ok: false, message: 'Import between 1 and 500 leads per file.' });
+    expect(await parseLeadSheet(file('leads.csv', strToU8(`${headers.join(',')}\n${'Mona,01012345678,PMP,PMP,,October\n'.repeat(1001)}`)))).toMatchObject({ ok: false, message: 'Import between 1 and 1000 leads per file.' });
+  });
+
+  it('accepts a full 1,000-row campaign lead sheet in CSV and Excel', async () => {
+    const row = 'Mona,01012345678,PMP,PMP,,October\n';
+    const source = `${headers.join(',')}\n${row.repeat(1000)}`;
+    const result = await parseLeadSheet(file('leads.csv', strToU8(source)));
+    expect(result.ok && result.rows.length).toBe(1000);
+    const xlsx = (count: number) => file('leads.xlsx', workbook(
+      [{ name: 'Leads', rows: [headers, ...Array.from({ length: count }, () => row.trimEnd().split(','))] }],
+      { rightToLeft: false, at: new Date('2026-09-20T10:00:00Z') },
+    ));
+    const excel = await parseLeadSheet(xlsx(1000));
+    expect(excel.ok && excel.rows.length).toBe(1000);
+    expect(await parseLeadSheet(xlsx(1001))).toMatchObject({ ok: false });
   });
 
   it('handles incomplete rows, embedded newlines and malformed quoting', async () => {

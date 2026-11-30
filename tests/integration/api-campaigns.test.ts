@@ -553,6 +553,53 @@ describe('campaign API', () => {
     }
   });
 
+  it('imports and lists 1,000 leads and accepts them as the campaign audience', async () => {
+    const api = await setup();
+    try {
+      const name = 'Large lead sheet with an intentionally long name to exercise the request body limit for a campaign of 1,000 recipients';
+      const rows = Array.from({ length: 1000 }, (_, index) => ({
+        leadName: `عميل ${index} ${'أ'.repeat(85)}`,
+        mobile: `01545${String(index).padStart(6, '0')}`,
+        courseName: 'ب'.repeat(75),
+        label: 'Large sheet',
+        assignTo: '',
+        campaignName: name,
+      }));
+      const payload = { connectionId: api.connectionId, campaignName: name, rows };
+      expect(Buffer.byteLength(JSON.stringify(payload))).toBeGreaterThan(512 * 1024);
+
+      const preview = await send(api, 'POST', '/campaigns/lead-import-preview', payload);
+      expect(preview.statusCode, preview.body.slice(0, 500)).toBe(200);
+      expect(preview.json()).toMatchObject({ data: { totalRows: 1000, readyToSend: 1000 } });
+      const tooMany = await send(api, 'POST', '/campaigns/lead-import-preview', {
+        ...payload,
+        rows: [...rows, rows[0]],
+      });
+      expect(tooMany.statusCode).toBe(422);
+
+      const placeholder = { contactIds: ['00000000-0000-4000-8000-000000000000'] };
+      const created = await send(api, 'POST', '/campaigns',
+        draft(api, { name, audienceFilter: placeholder }), 'large-lead-sheet-create');
+      expect(created.statusCode, created.body).toBe(201);
+      const { id, version } = (created.json() as { data: { id: string; version: number } }).data;
+      const imported = await send(api, 'POST', `/campaigns/${id}/leads/import`, payload);
+      expect(imported.statusCode, imported.body.slice(0, 500)).toBe(201);
+      const { contactIds } = (imported.json() as { data: { contactIds: string[] } }).data;
+      expect(contactIds).toHaveLength(1000);
+
+      const revised = await send(api, 'PATCH', `/campaigns/${id}`, {
+        ...draft(api, { name, audienceFilter: { contactIds } }),
+        expectedVersion: version,
+      }, 'large-lead-sheet-audience');
+      expect(revised.statusCode, revised.body.slice(0, 500)).toBe(200);
+      const listed = await send(api, 'GET', `/campaigns/${id}/leads`);
+      expect(listed.statusCode, listed.body.slice(0, 500)).toBe(200);
+      expect((listed.json() as { data: unknown[] }).data).toHaveLength(1000);
+    } finally {
+      await api.app.close();
+    }
+  });
+
   it('previews and imports a deduplicated lead sheet, then labels only accepted sends', async () => {
     const api = await setup();
     try {
