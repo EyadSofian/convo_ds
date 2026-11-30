@@ -608,11 +608,12 @@ describe('campaign API', () => {
       { leadName: 'Existing Student', mobile: '201000000000', courseName: 'PMP', label: 'CODE_ONE', assignTo: '', campaignName: name },
       { leadName: 'Mona New', mobile: '01012345678', courseName: 'PMP', label: 'CODE_ONE', assignTo: 'owner@campaign.test', campaignName: name },
       { leadName: 'Mona repeated', mobile: '+201012345678', courseName: 'PMP', label: 'CODE_ONE', assignTo: '', campaignName: name },
+      { leadName: 'Skipped Lead', mobile: '0101234567', courseName: '', label: 'Unused label', assignTo: 'Unknown assignee', campaignName: name },
     ];
     const payload = { connectionId: api.connectionId, campaignName: name, rows };
     const preview = await send(api, 'POST', '/campaigns/lead-import-preview', payload);
     expect(preview.statusCode, preview.body).toBe(200);
-    expect(preview.json()).toMatchObject({ data: { totalRows: 3, readyToSend: 2, newContacts: 1, existingContacts: 1, duplicateLeads: 1 } });
+    expect(preview.json()).toMatchObject({ data: { totalRows: 4, readyToSend: 2, newContacts: 1, existingContacts: 1, duplicateLeads: 1, invalidMobileNumbers: 1 } });
     const pasted = await send(api, 'POST', '/campaigns/lead-import-preview', {
       ...payload, rows: [
         { ...rows[0], mobile: '\u200e201000000000\u200f' },

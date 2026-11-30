@@ -112,9 +112,10 @@ describe('the steps', () => {
     expect(root.querySelector('[data-act="live-broadcast-import-preview"]')).not.toBeNull();
     // The result is bound to the same campaign name and sending number.
     const selected = broadcastUpload(state)!;
-    Object.assign(selected, { previewKey: uploadKey(state), preview: { totalRows: 2, readyToSend: 1, newContacts: 1, existingContacts: 0, duplicateLeads: 1, invalidMobileNumbers: 0, missingRequiredFields: 0, validLeads: 1, issues: [{ row: 3, code: 'duplicate', message: 'Duplicate row' }] } });
+    Object.assign(selected, { previewKey: uploadKey(state), preview: { totalRows: 3, readyToSend: 1, newContacts: 1, existingContacts: 0, duplicateLeads: 1, invalidMobileNumbers: 1, missingRequiredFields: 0, validLeads: 1, issues: [{ row: 3, code: 'duplicate', message: 'Duplicate row' }, { row: 4, code: 'mobile', message: 'Invalid mobile' }] } });
     root = render(state);
     expect(text(root)).toContain('Duplicate row');
+    expect(text(root)).toContain('Rows with invalid mobile numbers will be skipped (1).');
     expect(root.querySelectorAll('.broadcast__import-stats > div')).toHaveLength(6);
     state.dialogForm = { ...state.dialogForm, broadcastStep: '2' };
     expect(render(state).querySelectorAll('.broadcast__import-picker')).toHaveLength(1);
