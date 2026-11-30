@@ -50,6 +50,7 @@ describe('@convo/domain public surface', () => {
       "InstagramAdapter",
       "LIFECYCLE_EFFECTS",
       "LIFECYCLE_TRIGGERS",
+      "MAX_CAMPAIGN_LEAD_ROWS",
       "MAX_CHAT_FILE_BYTES",
       "META_HISTORY_MESSAGE_FIELDS",
       "MessengerAdapter",
