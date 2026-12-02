@@ -74,3 +74,95 @@ describe('Meta WhatsApp spend transport', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('Meta spend availability', () => {
+  const fields = (url: URL) => url.searchParams.get('fields')?.startsWith('pricing_analytics');
+  const template = (url: URL) => url.pathname.endsWith('/template_analytics');
+
+  it.each([null, [], false])('marks refused or malformed account metadata unavailable (%j)', async (body) => {
+    const { transport } = fixture(() => body);
+    expect(await transport.fetchWhatsAppSpend('token', '123', 100, 200, catalog)).toMatchObject({
+      pricing_status: 'unavailable', template_status: 'unavailable', name: '123',
+    });
+  });
+
+  it('stops at the time budget before a new analytics read', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValueOnce(1).mockReturnValue(100_001);
+    const { transport, fetchImpl } = fixture(() => metadata);
+    try {
+      expect(await transport.fetchWhatsAppSpend('token', '123', 100, 200, catalog)).toMatchObject({ pricing_status: 'unavailable' });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('marks absent currency and malformed volume unavailable while preserving provider counts', async () => {
+    const { transport } = fixture((url) => fields(url) ? { pricing_analytics: series([
+      { phone_number: 42, volume: '2', cost: 1 },
+      { phone_number: '', volume: 1, cost: 1 },
+      { phone_number: '201111111111', volume: 2, cost: 1 },
+    ]) } : template(url) ? series([delivered('12345', 2, 1)]) : { currency: 'invalid' });
+    expect(await transport.fetchWhatsAppSpend('token', '123', 100, 200, catalog)).toMatchObject({
+      name: '123', currency: null, total: { cost: null, delivered: null },
+      phones: [{ cost: null, delivered: 2 }], templates: [{ cost: null, delivered: 2 }],
+    });
+  });
+
+  it.each([null, { data: [null] }, series([null])])('discards malformed analytics pages (%j)', async (body) => {
+    const { transport } = fixture((url) => fields(url) ? { pricing_analytics: body } : template(url) ? body : metadata);
+    expect(await transport.fetchWhatsAppSpend('token', '123', 100, 200, catalog)).toMatchObject({
+      pricing_status: 'unavailable', template_status: 'unavailable',
+    });
+  });
+
+  it.each(['missing cursor', 'empty cursor', 'repeated cursor', 'page cap'])('stops incomplete paging at %s', async (scenario) => {
+    let pages = 0;
+    const { transport } = fixture((url) => {
+      if (!fields(url)) return metadata;
+      pages += 1;
+      const cursors = scenario === 'missing cursor' ? undefined :
+        { after: scenario === 'empty cursor' ? '' : scenario === 'repeated cursor' ? 'repeat' : String(pages) };
+      return { pricing_analytics: { ...series([{ volume: 1, cost: 4 }]), paging: { next: 'https://example.invalid', cursors } } };
+    });
+    expect(await transport.fetchWhatsAppSpend('token', '123', 100, 200, [])).toMatchObject({
+      total: null, template_status: 'no_templates',
+    });
+    expect(pages).toBe({ 'missing cursor': 1, 'empty cursor': 1, 'repeated cursor': 2, 'page cap': 21 }[scenario]);
+  });
+
+  it('keeps the first template batch when another is unavailable', async () => {
+    const templates = Array.from({ length: 11 }, (_, i) => ({ ...catalog[0]!, id: String(12345 + i) }));
+    const { transport } = fixture((url) => {
+      if (fields(url)) return { pricing_analytics: {
+        ...series([{ volume: 3, cost: -4 }]), paging: { next: '' },
+      } };
+      if (template(url)) return url.searchParams.get('template_ids') === '[12355]' ? null : series([
+        { template_id: '12345', delivered: 1, cost: [null, { type: 'cost_per_delivered', value: 1 }] },
+      ]);
+      return metadata;
+    });
+    expect(await transport.fetchWhatsAppSpend('token', '123', 100, 200, templates)).toMatchObject({
+      total: { cost: null, delivered: 3 }, template_status: 'partial',
+      templates: [{ id: '12345', cost: null, delivered: 1 }],
+    });
+  });
+
+  it('marks account reads rejected by the provider unavailable', async () => {
+    const transport = new MetaWhatsAppTransport({ fetchImpl: async () => Response.json({ error: { code: 190 } }, { status: 401 }) });
+    expect(await transport.fetchWhatsAppSpend('token', '123', 100, 200, catalog)).toMatchObject({
+      pricing_status: 'unavailable',
+    });
+  });
+  it('retains metadata when Meta refuses analytics reads', async () => {
+    const transport = new MetaWhatsAppTransport({ fetchImpl: async (url) => {
+      const query = new URL(String(url)).searchParams;
+      return query.get('fields') === 'name,currency,is_enabled_for_insights' ? Response.json(metadata) :
+        Response.json({ error: { code: 200 } }, { status: 403 });
+    } });
+    expect(await transport.fetchWhatsAppSpend('token', '123', 100, 200, catalog)).toMatchObject({
+      name: metadata.name, currency: 'USD', pricing_status: 'unavailable', template_status: 'unavailable', total: null,
+    });
+  });
+
+});

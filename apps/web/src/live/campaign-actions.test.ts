@@ -1,3 +1,4 @@
+import type { MetaWhatsAppSpend } from '@convo/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import type { AssignmentReportRow, Campaign, CampaignLead, CampaignReport, CampaignReportExport, CampaignRetry, CampaignsApi, CampaignTestSend, CreateCampaignInput, OperationalReport } from '../api/campaigns.js';
 import type { ChannelConnection, ChannelsApi } from '../api/channels.js';
@@ -94,6 +95,7 @@ function setup(options: { tenant?: string | null; mutation?: ApiResult<Campaign>
     leads: vi.fn().mockResolvedValue(ok([LEAD])),
     updateLeadOutcome: vi.fn().mockResolvedValue(ok({ ...LEAD, status: 'won', revenue_amount_minor: '125050' })),
     report: vi.fn().mockResolvedValue(ok(REPORT)),
+    metaSpend: vi.fn(),
     operationsReport: vi.fn().mockResolvedValue(ok({ agents: [], agentOptions: [] })),
     assignmentsReport: vi.fn().mockResolvedValue(ok({ data: [], nextCursor: null, hasMore: false })),
     responseReport: vi.fn().mockResolvedValue(ok({ measured: 0, averageSeconds: null, medianSeconds: null, buckets: [], byAgent: [], byChannel: [] })),
@@ -389,6 +391,22 @@ describe('campaign actions', () => {
     resolveFirst?.(ok({ ...REPORT, generated_at: 'older' } as CampaignReport));
     await first;
     expect(ready.state.live.campaignReport).toMatchObject({ status: 'ready', value: { generated_at: 'newer' } });
+  });
+
+  it.each(['filter', 'workspace'])('ignores a Meta spend response from a previous %s', async (change) => {
+    const ready = setup({ permissions: ['channel.manage', 'report.read'] });
+    let complete: ((value: ApiResult<MetaWhatsAppSpend>) => void) | undefined;
+    vi.mocked(ready.campaigns.metaSpend).mockImplementationOnce(() => new Promise((resolve) => { complete = resolve; }));
+    const first = loadCampaignReport(ready.context);
+    if (change === 'filter') {
+      ready.state.analyticsFilters = { ...NO_ANALYTICS_FILTERS, channel: 'instagram' };
+      await loadCampaignReport(ready.context);
+    } else {
+      ready.state.live.session = { status: 'signed_in', email: 'editor@example.com', memberships: [], tenantId: null };
+    }
+    complete?.(fail());
+    await first;
+    expect(ready.state.live.metaWhatsAppSpend.status).toBe(change === 'filter' ? 'idle' : 'loading');
   });
 
   it('queues a test only after the server commits and keeps a refusal in the dialog', async () => {

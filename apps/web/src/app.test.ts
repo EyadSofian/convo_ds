@@ -649,6 +649,20 @@ describe('screens and preferences', () => {
     expect(document.querySelector('[data-report-ready]')).not.toBeNull();
   });
 
+  it.each([
+    [200, null], [200, { from: 123, accounts: [] }],
+    [200, { from: 'bad', accounts: [] }],
+    [400, { message: 'Choose recent dates', code: 'meta_spend_period' }],
+  ])('contains Meta spend errors from dated report reads (%s, %j)', async (status, result) => {
+    const path = `/tenants/${TENANT}/reports/campaigns/meta-spend`;
+    const api = signedIn().on(`GET ${path}`, { status, body: status === 200 ? { data: result } : { error: result } });
+    const { app } = start('#/analytics?from=2026-09-01&to=2026-09-08', api);
+    await settle();
+    expect(api.called(`GET ${path}?from=2026-09-01&to=2026-09-08`)).toBe(true);
+    expect(app.state.live.metaWhatsAppSpend.status).toBe('error');
+    expect(app.state.live.campaignReport.status).toBe('ready');
+  });
+
   it('loads automation data when the same-screen tab or draft route changes', async () => {
     const api = signedIn(new FakeApi(), [membership(TENANT, 'Digital School', [...ADMIN, 'automation.read'])]);
     const { host } = start('#/settings', api);

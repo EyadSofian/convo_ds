@@ -82,7 +82,7 @@ export function metaSpendRange(filters: CampaignReportFilters, now = Date.now())
   const today = Math.floor(now / DAY_MS) * DAY_MS;
   const end = filters.toExclusiveAt === null ? today : Math.min(Date.parse(filters.toExclusiveAt), today);
   const start = filters.fromAt === null ? end - 30 * DAY_MS : Date.parse(filters.fromAt);
-  if (end <= start || end - start > 90 * DAY_MS || start < today - 90 * DAY_MS) {
+  if (end <= start || start < today - 90 * DAY_MS) {
     throw new ApiHttpError(400, 'meta_spend_period', 'Choose completed UTC dates within the last 90 days.');
   }
   return { start, end };

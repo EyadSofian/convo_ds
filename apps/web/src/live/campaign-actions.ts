@@ -61,9 +61,10 @@ export async function loadCampaignReport(context: LiveContext): Promise<void> {
   context.live.metaWhatsAppSpend = showMeta ? LOADING : { status: 'idle' };
   context.refresh();
   const meta = showMeta ? context.live.campaignsApi.metaSpend(tenantId, filters).then((result) => {
-    if (context.live.analyticsRequestGeneration !== generation || currentTenantId(context.live) !== tenantId) return;
-    context.live.metaWhatsAppSpend = fromResult(result, context.now());
-    context.refresh();
+    if (context.live.analyticsRequestGeneration === generation && currentTenantId(context.live) === tenantId) {
+      context.live.metaWhatsAppSpend = fromResult(result, context.now());
+      context.refresh();
+    }
   }) : null;
   const result = await context.live.campaignsApi.report(tenantId, filters);
   if (context.live.analyticsRequestGeneration !== generation) return;

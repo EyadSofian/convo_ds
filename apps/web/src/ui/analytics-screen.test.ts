@@ -665,6 +665,33 @@ describe('the report', () => {
       'USD 4.25', 'welcome · ar_EG', 'Unavailable', '1 Sept 2026']) expect(body).toContain(text);
   });
 
+  it.each(['available', 'insights_disabled', 'no_templates', 'partial', 'unavailable'] as const)(
+    'renders empty and unavailable metrics when template status is %s', (status) => {
+      const state = screen(report(), 'ar');
+      const common = {
+        id: '123', name: 'Digital School Meta', currency: null,
+        templates: [], phones: [], template_status: status, pricing_status: 'available' as const,
+      };
+      state.live.metaWhatsAppSpend = { status: 'ready', loadedAt: 1, value: {
+        from: '2026-09-01', to: '2026-09-09', fetched_at: NOW.toISOString(), accounts: [
+          { ...common, total: null },
+          { ...common, total: { delivered: null, cost: 4 } },
+          { ...common, total: { delivered: 0, cost: 0 } },
+        ],
+      } };
+      const body = renderAnalytics(state).textContent;
+      expect(body).toContain('تكلفة واتساب من Meta');
+      expect(body).toContain('تعذّر جلب تكلفة الحساب');
+      expect(body).toContain('غير متاح');
+    },
+  );
+
+  it('shows progress while loading the Meta spend section', () => {
+    const state = screen(report());
+    state.live.metaWhatsAppSpend = { status: 'loading' };
+    expect(renderAnalytics(state).textContent).toContain('Loading costs from Meta');
+  });
+
   it('speaks Arabic by default', () => {
     const root = renderAnalytics(screen(report(), 'ar'));
     expect(root.textContent).toContain('مسار التسليم');
