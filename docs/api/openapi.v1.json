@@ -7660,6 +7660,32 @@
         "description": "Every figure is computed over one scope. With no query the scope is every campaign the caller may report on. `from` and `to` are inclusive UTC calendar days compared against each execution launch instant; `channel` and `campaignId` select campaigns. The applied scope is echoed in `filters`."
       }
     },
+    "/tenants/{tenantId}/reports/campaigns/meta-spend": {
+      "get": {
+        "operationId": "getMetaWhatsAppSpend",
+        "summary": "Read usage costs reported by Meta for linked WhatsApp accounts",
+        "description": "Requires channel.manage and report.read. Dates are inclusive UTC days. Defaults to 30 completed days within the 90-day template analytics lookback. Amounts are in account currency units. Null cost indicates missing or incomplete data.",
+        "security": [{ "SessionCookie": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/RequestId" },
+          { "$ref": "#/components/parameters/TenantId" },
+          { "name": "from", "in": "query", "schema": { "type": "string", "format": "date" } },
+          { "name": "to", "in": "query", "schema": { "type": "string", "format": "date" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Meta usage report",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MetaWhatsAppSpendResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/tenants/{tenantId}/reports/operations": {
       "get": {
         "operationId": "getOperationalReport",
@@ -15761,6 +15787,74 @@
           "timezone": {
             "type": "string",
             "const": "UTC"
+          }
+        }
+      },
+      "MetaWhatsAppSpendResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data", "request_id"],
+        "properties": {
+          "request_id": { "type": "string" },
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to", "fetched_at", "accounts"],
+            "properties": {
+              "from": { "type": "string", "format": "date" },
+              "to": { "type": "string", "format": "date" },
+              "fetched_at": { "type": "string", "format": "date-time" },
+              "accounts": { "type": "array", "items": { "$ref": "#/components/schemas/MetaSpendAccount" } }
+            }
+          }
+        }
+      },
+      "MetaSpendAccount": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "currency", "total", "phones", "templates", "pricing_status", "template_status"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "currency": { "type": ["string", "null"] },
+          "pricing_status": { "enum": ["available", "unavailable"] },
+          "template_status": { "enum": ["available", "insights_disabled", "no_templates", "partial", "unavailable"] },
+          "total": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["cost", "delivered"],
+            "properties": {
+              "cost": { "type": ["number", "null"], "minimum": 0 },
+              "delivered": { "type": ["integer", "null"], "minimum": 0 }
+            }
+          },
+          "phones": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["number", "cost", "delivered"],
+              "properties": {
+                "number": { "type": "string" },
+                "cost": { "type": ["number", "null"], "minimum": 0 },
+                "delivered": { "type": ["integer", "null"], "minimum": 0 }
+              }
+            }
+          },
+          "templates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "name", "language", "cost", "delivered"],
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "language": { "type": "string" },
+                "cost": { "type": ["number", "null"], "minimum": 0 },
+                "delivered": { "type": ["integer", "null"], "minimum": 0 }
+              }
+            }
           }
         }
       },

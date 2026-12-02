@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Headers, HttpCode, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { AuthService } from '../auth/auth.service.js';
 import { ApiHttpError } from '../http-error.js';
@@ -6,6 +6,7 @@ import { pageEnvelope } from '../pagination.js';
 import { parseAudiencePreview, parseCampaignClone, parseCampaignControl, parseCampaignDraft, parseCampaignExport, parseCampaignLaunch, parseCampaignRetry, parseCampaignTestSend, parseCampaignUpdate, parseReportFilters, parseTestRecipient } from './campaign-request.js';
 import { CampaignReportExportService } from './report-export.service.js';
 import { CampaignService } from './campaign.service.js';
+import { MetaWhatsAppSpendService } from './meta-whatsapp-spend.service.js';
 import { CampaignReportingService } from './reporting.service.js';
 import { OperationalReportingService, parseOperationalReportFilters } from './operational-report.service.js';
 import { AssignmentReportService, parseAssignmentReportQuery } from './assignment-report.service.js';
@@ -18,6 +19,7 @@ export class CampaignController {
   constructor(
     @Inject(AuthService) private readonly auth: AuthService,
     @Inject(CampaignService) private readonly campaigns: CampaignService,
+    @Inject(MetaWhatsAppSpendService) private readonly metaSpend: MetaWhatsAppSpendService,
     @Inject(CampaignReportingService) private readonly reporting: CampaignReportingService,
     @Inject(OperationalReportingService) private readonly operationalReporting: OperationalReportingService,
     @Inject(AssignmentReportService) private readonly assignments: AssignmentReportService,
@@ -44,6 +46,13 @@ export class CampaignController {
     const session = await this.auth.authenticate(request.headers.cookie);
     const filters = parseReportFilters(query);
     return { data: await this.reporting.report(session, tenantId, filters), request_id: request.id };
+  }
+
+  @Get('tenants/:tenantId/reports/campaigns/meta-spend')
+  @Header('Cache-Control', 'private, no-store')
+  async whatsappSpend(@Param('tenantId') tenantId: string, @Query() query: unknown, @Req() request: FastifyRequest) {
+    const session = await this.auth.authenticate(request.headers.cookie);
+    return { data: await this.metaSpend.report(session, tenantId, parseReportFilters(query)), request_id: request.id };
   }
 
   @Get('tenants/:tenantId/reports/operations')

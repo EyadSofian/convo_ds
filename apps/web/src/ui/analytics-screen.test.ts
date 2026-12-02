@@ -650,6 +650,21 @@ describe('the report', () => {
     expect(renderAnalytics(screen()).textContent).not.toContain('Spend by template');
   });
 
+  it('shows the Meta account, sender and template amounts in account currency', () => {
+    const state = screen(report());
+    state.live.metaWhatsAppSpend = { status: 'ready', loadedAt: 1, value: {
+      from: '2026-09-01', to: '2026-09-09', fetched_at: '2026-09-10T09:00:00Z', accounts: [{
+        id: '123', name: 'Digital School Meta', currency: 'USD', total: { delivered: 40, cost: 4.25 },
+        phones: [{ number: '201111111111', delivered: 40, cost: 4.25 }],
+        templates: [{ id: '234', name: 'welcome', language: 'ar_EG', delivered: 40, cost: null }],
+        pricing_status: 'available', template_status: 'available',
+      }],
+    } };
+    const body = renderAnalytics(state).textContent;
+    for (const text of ['WhatsApp costs from Meta', 'Digital School Meta', '201111111111',
+      'USD 4.25', 'welcome · ar_EG', 'Unavailable', '1 Sept 2026']) expect(body).toContain(text);
+  });
+
   it('speaks Arabic by default', () => {
     const root = renderAnalytics(screen(report(), 'ar'));
     expect(root.textContent).toContain('مسار التسليم');

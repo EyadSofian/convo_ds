@@ -1,3 +1,4 @@
+import type { MetaWhatsAppSpend } from '@convo/contracts';
 import { API_BASE_URL, ApiClient, type ApiResult, type PagedData } from './client.js';
 import type { LeadSheetRow } from '../lead-sheet.js';
 import type { ChannelConnection } from './channels.js';
@@ -430,6 +431,13 @@ export class CampaignsApi {
     }
     const suffix = query.size === 0 ? '' : `?${query.toString()}`;
     return this.client.get(`/tenants/${tenantId}/reports/campaigns${suffix}`);
+  }
+  metaSpend(tenantId: string, filters: CampaignReportFilterInput): Promise<ApiResult<MetaWhatsAppSpend>> {
+    const query = new URLSearchParams();
+    if (filters.from !== '') query.set('from', filters.from);
+    if (filters.to !== '') query.set('to', filters.to);
+    const suffix = query.size === 0 ? '' : `?${query.toString()}`;
+    return this.client.get(`/tenants/${tenantId}/reports/campaigns/meta-spend${suffix}`);
   }
   operationsReport(tenantId: string, filters: OperationalReportFilterInput): Promise<ApiResult<OperationalReport>> {
     const query = reportFilterQuery(filters);

@@ -139,6 +139,7 @@ export function withOwnChannels(base: ChannelTransportPort, own: CustomChannelTr
   return {
     ...routed,
     ...(base.fetchPeerProfile === undefined ? {} : { fetchPeerProfile: base.fetchPeerProfile.bind(base) }),
+    ...(base.fetchWhatsAppSpend === undefined ? {} : { fetchWhatsAppSpend: base.fetchWhatsAppSpend.bind(base) }),
     ...(base.fetchTemplates === undefined ? {} : { fetchTemplates: base.fetchTemplates.bind(base) }),
     ...(base.subscribeWhatsAppWaba === undefined ? {} : { subscribeWhatsAppWaba: base.subscribeWhatsAppWaba.bind(base) }),
     ...(base.syncMetaPage === undefined ? {} : { syncMetaPage: base.syncMetaPage.bind(base) }),

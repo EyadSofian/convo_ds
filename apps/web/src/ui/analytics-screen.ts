@@ -6,6 +6,7 @@ import { formatHash } from '../router.js';
 import type { IconName } from '../icons.js';
 import { icon } from '../icons.js';
 import type { AppState } from '../state.js';
+import { renderMetaWhatsAppSpend } from './meta-whatsapp-spend.js';
 import { routeParamsFor } from '../state.js';
 import { campaignStateBadge } from './campaigns-screen.js';
 import type { Hue } from './charts.js';
@@ -847,6 +848,7 @@ function reportBody(state: AppState, report: CampaignReport): readonly Child[] {
     exportStatus(state),
     campaignHero(state, report),
     kpiStrip(state, report),
+    renderMetaWhatsAppSpend(state),
     spendOverview(state, report),
     recipients === 0
       ? panel(t(state, 'مسار التسليم', 'Delivery funnel'), [

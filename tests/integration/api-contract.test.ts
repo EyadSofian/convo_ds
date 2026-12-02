@@ -252,6 +252,7 @@ describe('pinned OpenAPI contract', () => {
       "revokeChannelTestRecipient",
       "testSendCampaign",
       "getCampaignReport",
+      "getMetaWhatsAppSpend",
       "getOperationalReport",
       "getAssignmentReport",
       "getResponseReport",

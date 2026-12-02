@@ -1,6 +1,7 @@
 import type { ChannelKind, ConnectionCheck, SendCommand, SendOutcome } from '@convo/domain';
 import { META_HISTORY_MESSAGE_FIELDS, PINNED_GRAPH_VERSION } from '@convo/domain';
 import { ProfileLookupError } from './channel-transport.js';
+import { readMetaSpend, type SpendTemplate } from './meta-whatsapp-spend.js';
 import type { ChannelTransportPort, InboundMediaResult, MetaPageSync, ProviderMutationResult, ProviderTemplate, TemplateFetchResult } from './channel-transport.js';
 
 /**
@@ -124,11 +125,14 @@ export class MetaWhatsAppTransport implements ChannelTransportPort {
   readonly name = 'meta-whatsapp-cloud';
 
   private readonly graphBase: string;
+  private readonly pricingGraphBase: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
 
   constructor(options: MetaWhatsAppOptions = {}) {
     this.graphBase = options.graphBase ?? `https://graph.facebook.com/${PINNED_GRAPH_VERSION}`;
+    // Analytics uses its own Graph version so it does not change send and webhook behavior.
+    this.pricingGraphBase = options.graphBase ?? 'https://graph.facebook.com/v26.0';
     this.timeoutMs = options.timeoutMs ?? META_TIMEOUT_MS;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
@@ -595,13 +599,21 @@ export class MetaWhatsAppTransport implements ChannelTransportPort {
       : { ok: false, code: 'provider_response_unusable', message: 'Meta did not confirm the Page subscription.', retryable: true };
   }
 
-  private async graphGet(path: string, credential: string, timeoutMs = this.timeoutMs): Promise<
+  fetchWhatsAppSpend(credential: string, wabaId: string, from: number, to: number, templates: readonly SpendTemplate[]) {
+    const deadline = Date.now() + Math.min(this.timeoutMs, 10_000);
+    return readMetaSpend((path) => {
+      const remaining = deadline - Date.now();
+      return remaining <= 0 ? Promise.resolve({ ok: false }) : this.graphGet(path, credential, remaining, this.pricingGraphBase);
+    }, wabaId, from, to, templates);
+  }
+
+  private async graphGet(path: string, credential: string, timeoutMs = this.timeoutMs, base = this.graphBase): Promise<
     | { readonly ok: true; readonly body: unknown }
     | { readonly ok: false; readonly code: string; readonly message: string; readonly retryable: boolean }
   > {
     let response: Response;
     try {
-      response = await this.fetchImpl(`${this.graphBase}/${path}`, { method: 'GET', headers: { authorization: `Bearer ${credential}` }, signal: AbortSignal.timeout(timeoutMs) });
+      response = await this.fetchImpl(`${base}/${path}`, { method: 'GET', headers: { authorization: `Bearer ${credential}` }, signal: AbortSignal.timeout(timeoutMs) });
     } catch (error) {
       return { ok: false, code: isTimeout(error) ? 'provider_timeout' : 'provider_unreachable', message: 'The WhatsApp Cloud API could not be reached.', retryable: true };
     }
