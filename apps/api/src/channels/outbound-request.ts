@@ -12,6 +12,7 @@ import type { ParseResult } from './channel-request.js';
 
 export interface SendMessageRequest {
   readonly peerIdentity: string;
+  readonly replyToMessageId?: string;
   readonly messageType: string;
   readonly text: string;
   readonly template: {
@@ -111,6 +112,11 @@ export function parseSendMessage(input: unknown): ParseResult<SendMessageRequest
     }
   }
 
+  const replyToMessageId = record['replyToMessageId'];
+  if (replyToMessageId !== undefined && (typeof replyToMessageId !== 'string' || !UUID.test(replyToMessageId))) {
+    details.push({ field: 'replyToMessageId', code: 'malformed', message: 'Choose a valid message to reply to.' });
+  }
+
   const rawClass = record['trafficClass'];
   const trafficClass = rawClass === undefined ? 'interactive' : rawClass;
   if (trafficClass !== 'interactive' && trafficClass !== 'bulk') {
@@ -137,6 +143,7 @@ export function parseSendMessage(input: unknown): ParseResult<SendMessageRequest
     ok: true,
     value: {
       peerIdentity,
+      ...(typeof replyToMessageId === 'string' ? { replyToMessageId } : {}),
       messageType,
       text,
       template,

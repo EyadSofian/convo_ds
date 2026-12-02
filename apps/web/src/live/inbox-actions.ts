@@ -217,6 +217,7 @@ export async function openConversation(context: LiveContext, id: string): Promis
     live.timeline = LOADING;
     live.timelineCursor = null;
     live.composer = '';
+    live.quotedReply = null;
     live.slash = null;
     // The note draft belongs to the conversation it was being written about.
     // Carrying it to the next thread is how an internal remark about one
@@ -393,6 +394,7 @@ export async function claimConversation(
       live.timeline = LOADING;
       live.timelineCursor = null;
       live.composer = '';
+      live.quotedReply = null;
       live.noteDraft = '';
       live.editingNoteId = null;
       live.noteEdit = '';
@@ -448,6 +450,17 @@ function claimFailureText(context: LiveContext, error: ApiError): string {
  * server's record. The composer is cleared only after the command exists, so a
  * failed send does not lose what the agent wrote.
  */
+export function selectQuotedReply(context: LiveContext, messageId: string): void {
+  const { live, state } = context;
+  if (live.openConversationId === null || live.timeline.status !== 'ready') return;
+  const message = live.timeline.value.find((entry) => entry.id === messageId);
+  if (message?.direction !== 'in' || !message.provider_message_id) return;
+  live.quotedReply = { conversationId: live.openConversationId, messageId, text: message.text?.slice(0, 180) ?? null };
+  state.composerTab = 'reply';
+  state.focusTarget = '.composer__input';
+  context.refresh();
+}
+
 export async function sendReply(context: LiveContext): Promise<boolean> {
   const { live } = context;
   return forTenant(context, false, async (tenantId) => {
@@ -457,6 +470,7 @@ export async function sendReply(context: LiveContext): Promise<boolean> {
       // Nothing open, or nothing written. Sending blank is not a send.
       return false;
     }
+    const quote = live.quotedReply?.conversationId === id ? live.quotedReply : null;
     live.busy = 'send-reply';
     live.error = null;
     context.refresh();
@@ -464,8 +478,10 @@ export async function sendReply(context: LiveContext): Promise<boolean> {
     const result = await live.conversationsApi.reply(tenantId, id, {
       text,
       clientMessageId: context.newKey(),
+      ...(quote === null ? {} : { replyToMessageId: quote.messageId }),
     });
     live.busy = null;
+    if (live.openConversationId !== id || currentTenantId(live) !== tenantId) return result.ok;
     if (!result.ok) {
       live.error = result.error;
       if (result.error.code === 'outside_service_window' && live.openConversation.status === 'ready') {
@@ -481,6 +497,7 @@ export async function sendReply(context: LiveContext): Promise<boolean> {
       return false;
     }
     live.composer = '';
+    live.quotedReply = null;
     live.slash = null;
     await loadTimeline(context, id);
     await markConversationRead(context, id);

@@ -43,6 +43,7 @@ export interface TimelineMessage {
   readonly template_name: string | null;
   readonly template_language: string | null;
   readonly template_preview: string | null;
+  readonly quoted_reply?: { readonly text: string | null };
   /** Instagram message reaction, never treated as a new customer message. */
   readonly reaction_action: string | null;
 }
@@ -65,6 +66,8 @@ interface TimelineRow {
   readonly template_language: string | null;
   readonly template_preview: string | null;
   readonly reaction_action: string | null;
+  readonly quoted_provider_id?: string | null;
+  readonly quoted_text?: string | null;
 }
 
 export interface TimelinePage {
@@ -120,7 +123,8 @@ export async function readTimeline(
               NULL::text AS command_state, NULL::text AS delivery_state,
               NULL::text AS delivery_anomaly, e.provider_message_id,
               NULL::text AS template_name, NULL::text AS template_language, NULL::text AS template_preview,
-              NULL::text AS reaction_action, e.observed_at AS visible_at
+              NULL::text AS reaction_action, e.observed_at AS visible_at,
+              NULL::text AS quoted_provider_id, NULL::text AS quoted_text
         FROM inbound_events e
         WHERE e.connection_id = $2 AND e.peer_identity = $3 AND e.kind = 'message'
           AND (e.conversation_id=$1 OR (e.conversation_id IS NULL
@@ -133,8 +137,10 @@ export async function readTimeline(
               m.command_state, m.delivery_state,
               m.delivery_anomaly, m.provider_message_id,
               m.template_name,m.template_language,m.template_preview,
-              NULL::text AS reaction_action, m.created_at AS visible_at
+              NULL::text AS reaction_action, m.created_at AS visible_at,
+              m.reply_to_provider_message_id, left(original.text_body, 180)
          FROM outbound_messages m
+         LEFT JOIN inbound_events original ON original.id=m.reply_to_inbound_event_id AND original.tenant_id=m.tenant_id
         WHERE m.connection_id = $2 AND m.peer_identity = $3
           AND (m.conversation_id=$1 OR EXISTS (
             SELECT 1 FROM campaign_conversation_attributions attribution
@@ -152,7 +158,7 @@ export async function readTimeline(
               'sent_elsewhere', NULL::text,
               NULL::text, x.provider_message_id,
               NULL::text, NULL::text, NULL::text,
-              NULL::text, x.observed_at
+              NULL::text, x.observed_at, NULL::text, NULL::text
          FROM inbound_events x
          JOIN conversations c ON c.id = $1
         -- The opening-event interval: Meta's instant reply is stamped before
@@ -166,7 +172,7 @@ export async function readTimeline(
               NULL::text, NULL::text, NULL::text, NULL::text,
               r.provider_message_id,
               NULL::text, NULL::text, NULL::text,
-              r.detail->>'action', r.observed_at
+              r.detail->>'action', r.observed_at, NULL::text, NULL::text
          FROM inbound_events r
         WHERE r.connection_id=$2 AND r.peer_identity=$3 AND r.kind='reaction'
           AND EXISTS (
@@ -221,5 +227,6 @@ function messageOf(row: TimelineRow): TimelineMessage {
     template_language: row.template_language,
     template_preview: row.template_preview,
     reaction_action: row.reaction_action,
+    ...(row.quoted_provider_id == null ? {} : { quoted_reply: { text: row.quoted_text ?? null } }),
   };
 }

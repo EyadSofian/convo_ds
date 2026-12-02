@@ -2775,6 +2775,41 @@ describe('the outbound path', () => {
     expect(denied.statusCode).toBe(403);
   });
 
+  it('quotes an incoming WhatsApp message and rejects quote IDs from another conversation', async () => {
+    const originalPeer = peer();
+    const otherPeer = peer();
+    await openWindow(originalPeer);
+    await openWindow(otherPeer);
+    const originals = await withTenant(api.pool, api.tenantId, (client) => client.query<{
+      event_id: string; conversation_id: string; provider_message_id: string; text_body: string;
+    }>(`SELECT e.id::text AS event_id, c.id::text AS conversation_id, e.provider_message_id, e.text_body
+          FROM inbound_events e JOIN conversations c ON c.id=e.conversation_id
+         WHERE e.connection_id=$1 AND e.peer_identity IN ($2,$3) AND e.kind='message'
+         ORDER BY (e.peer_identity=$2) DESC`, [connectionId, originalPeer, otherPeer]));
+    const [original, other] = originals.rows;
+    const path = `/conversations/${original!.conversation_id}/messages`;
+    const body = { messageType: 'text', text: 'أيوه، الموعد متاح', clientMessageId: clientId(), replyToMessageId: original!.event_id };
+    const malformed = await send(api, owner, 'POST', path, { ...body, replyToMessageId: 'wamid.direct' });
+    expect(malformed.statusCode).toBe(400);
+    const mismatch = await send(api, owner, 'POST', path, { ...body, replyToMessageId: other!.event_id });
+    expect(mismatch.json()).toMatchObject({ error: { code: 'reply_message_not_found' } });
+    const direct = await send(api, owner, 'POST', `/channels/${connectionId}/messages`, { ...body, peerIdentity: originalPeer });
+    expect(direct.json()).toMatchObject({ error: { code: 'quoted_reply_unsupported' } });
+
+    const queued = await send(api, owner, 'POST', path, body);
+    expect(queued.statusCode, queued.body).toBe(202);
+    const id = queued.json().data.id;
+    expect((await send(api, owner, 'POST', path, body)).json().data.id).toBe(id);
+    answer = accepted(`wamid.quoted-${originalPeer}`);
+    expect((await dispatcher.dispatch(api.tenantId)).accepted).toBe(1);
+    expect(sent.at(-1)).toMatchObject({ text: body.text, replyToProviderMessageId: original!.provider_message_id });
+
+    const timeline = await send(api, owner, 'GET', path);
+    expect(timeline.json()).toMatchObject({ data: expect.arrayContaining([
+      expect.objectContaining({ id, quoted_reply: { text: original!.text_body } }),
+    ]) });
+  });
+
   it('tells every open screen when the provider answers a reply, accepted or refused', async () => {
     // Without this a reply sat on "Sending" until a receipt came, and a refusal
     // never sends one: the screen looked stuck until somebody reloaded it.

@@ -974,6 +974,41 @@ describe('layers, focus and the keyboard', () => {
     expect(api.called(`POST /tenants/${TENANT}/conversations/${conversation}/messages`)).toBe(true);
   });
 
+  it('lets an agent choose and cancel a quoted WhatsApp reply before sending it', async () => {
+    const conversation = '55555555-5555-4555-8555-555555555555';
+    const original = '66666666-6666-4666-8666-666666666666';
+    const path = `/tenants/${TENANT}/conversations/${conversation}`;
+    const api = signedIn()
+      .on(`GET ${path}`, { status: 200, body: { data: {
+        id: conversation, peerIdentity: '2010', channel: 'whatsapp', inboxLabel: 'Line', status: 'open',
+        priority: 'normal', assigneeMembershipId: 'm-1111', version: 2, contactId: null,
+        labels: [], customFields: [],
+        serviceWindow: { status: 'open', lastCustomerInboundAt: NOW.toISOString(), serviceWindowExpiresAt: new Date(NOW.getTime() + 86400000).toISOString() },
+      } } })
+      .on(`GET ${path}/messages`, { status: 200, body: { data: [{
+        id: original, direction: 'in', at: NOW.toISOString(), text: 'What time?', provider_message_id: 'wamid.original', attachments: [],
+      }] } })
+      .on(`POST ${path}/messages`, { status: 202, body: { data: { id: 'queued' } } });
+    const { app, root } = start(`#/inbox/${conversation}`, api);
+    await settle();
+
+    click(root.querySelector('[data-act="live-quote-reply"]'));
+    await settle();
+    expect(root.querySelector('.composer__quote')?.textContent).toContain('What time?');
+    click(root.querySelector('[data-act="live-quote-cancel"]'));
+    await settle();
+    expect(root.querySelector('.composer__quote')).toBeNull();
+
+    click(root.querySelector('[data-act="live-quote-reply"]'));
+    await settle();
+    const input = root.querySelector('.composer__input') as HTMLTextAreaElement;
+    type(input, 'At 6');
+    click(root.querySelector('[data-act="live-inbox-send"]'));
+    await settle();
+    expect(api.called(`POST ${path}/messages`)).toBe(true);
+    expect(app.state.live.quotedReply).toBeNull();
+  });
+
   it('inserts quick replies from "/" shortcuts with the keyboard and from the button at the caret', async () => {
     const conversation = '55555555-5555-4555-8555-555555555555';
     const prices = { id: 'q-1', shortcut: 'prices', title: 'Prices', kind: 'text', body: 'From 1,000 EGP.', location: null, version: 1, updatedAt: NOW.toISOString() };

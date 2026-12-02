@@ -31,6 +31,28 @@ describe('Inbox list controls', () => {
     app.lang='ar';expect(renderInbox(app).querySelector('.msg__team-seen')?.textContent).toBe('شاهدها Sara');
   });
 
+  it('shows the quote action, draft preview and persisted quote in a WhatsApp thread', () => {
+    const app = state();
+    const conversation = {
+      id: 'thread', channel: 'whatsapp', peerIdentity: '201001234567', inboxLabel: 'School',
+      assigneeMembershipId: 'member', status: 'open', priority: 'normal',
+      serviceWindow: { status: 'open', lastCustomerInboundAt: NOW.toISOString(), serviceWindowExpiresAt: '2026-09-21T10:00:00Z' },
+    };
+    const original = { id: 'original', direction: 'in', at: NOW.toISOString(), text: 'What time?', provider_message_id: 'wamid.original', attachments: [] };
+    app.live.openConversationId = 'thread';
+    app.live.openConversation = ready(conversation as never, 1);
+    app.live.timeline = ready([original, { ...original, id: 'sent', direction: 'out', text: 'At 6', quoted_reply: { text: original.text } }] as never, 1);
+    app.live.quotedReply = { conversationId: 'thread', messageId: 'original', text: original.text };
+    const root = renderInbox(app);
+    expect(root.querySelectorAll('[data-act="live-quote-reply"]')).toHaveLength(1);
+    expect(root.querySelector('.composer__quote')?.textContent).toContain(original.text);
+    expect(root.querySelector('[data-message="sent"] blockquote')?.textContent).toContain(original.text);
+    app.live.quotedReply = { conversationId: 'thread', messageId: 'original', text: null };
+    expect(renderInbox(app).querySelector('.composer__quote')?.textContent).toContain('Customer message');
+    app.live.openConversation = ready({ ...conversation, serviceWindow: { status: 'closed' } } as never, 1);
+    expect(renderInbox(app).querySelector('[data-act="live-quote-reply"]')).toBeNull();
+  });
+
   it('lets a scoped reader open unassigned work without offering claim or note editing', () => {
     const app = state();
     app.live.unassigned = ready([{

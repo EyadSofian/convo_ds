@@ -426,6 +426,12 @@ describe('sending a text message', () => {
     });
   });
 
+  it('uses the original provider message ID as WhatsApp reply context', async () => {
+    const { adapter, calls } = transport(() => ACCEPTED);
+    await adapter.send('whatsapp', TOKEN, { ...TEXT, replyToProviderMessageId: 'wamid.original' });
+    expect(calls[0]?.body).toMatchObject({ type: 'text', context: { message_id: 'wamid.original' } });
+  });
+
   it('sends a template when one is chosen', async () => {
     const { adapter, calls } = transport(() => ACCEPTED);
     await adapter.send('whatsapp', TOKEN, {

@@ -67,6 +67,7 @@ interface ClaimRow {
   readonly conversation_id: string | null;
   readonly message_type: string;
   readonly text_body: string | null;
+  readonly reply_to_provider_message_id: string | null;
   readonly template_name: string | null;
   readonly template_language: string | null;
   readonly template_components: readonly WhatsAppTemplateSendComponent[];
@@ -285,6 +286,7 @@ export class ChannelDispatcherService {
                     c.settings->>'outbound_url' AS outbound_url, o.peer_identity,
                     m.conversation_id::text AS conversation_id,
                     m.message_type, m.text_body, m.template_name, m.template_language, m.template_components,
+                    m.reply_to_provider_message_id,
                     m.dispatch_version, o.attempts,
                     c.kind, c.capabilities,c.disconnected_at,c.asset_verified_at,
                     c.credential_verified_at,c.webhook_subscribed_at,c.first_inbound_at,
@@ -377,6 +379,7 @@ export class ChannelDispatcherService {
       peerIdentity: claim.peer_identity,
       messageType: claim.message_type,
       text: claim.text_body,
+      ...(claim.reply_to_provider_message_id == null ? {} : { replyToProviderMessageId: claim.reply_to_provider_message_id }),
       template:
         claim.template_name === null || claim.template_language === null
           ? null

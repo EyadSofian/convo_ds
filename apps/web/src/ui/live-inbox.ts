@@ -882,7 +882,7 @@ function renderThreadZone(state: AppState, live: LiveState): HTMLElement {
     threadHeader(state, live, conversation, supervisorMode),
     supervisorMode ? null : lifecycleForm(state, live, conversation),
     lifecycleNotice(state, conversation),
-    timelineView(state, live, conversation.channel),
+    timelineView(state, live, conversation),
     // An archived conversation is immutable, so it gets no composer. The notice
     // above says why; a disabled box would say only that something is wrong.
     conversation.status === 'archived' || supervisorMode ? null : composer(state, live, conversation),
@@ -934,7 +934,8 @@ function threadHeader(state: AppState, live: LiveState, conversation: Conversati
   ]);
 }
 
-function timelineView(state: AppState, live: LiveState, channel: string): Child {
+function timelineView(state: AppState, live: LiveState, conversation: Conversation): Child {
+  const channel = conversation.channel;
   const timeline = live.timeline;
   if (timeline.status === 'idle' || timeline.status === 'loading') {
     return h('div', { class: 'thread__body' }, [messageSkeleton(state)]);
@@ -952,6 +953,10 @@ function timelineView(state: AppState, live: LiveState, channel: string): Child 
     ]);
   }
   const inferredReadIds = inferredWhatsAppReadIds(channel, timeline.value);
+  const canQuote = channel === 'whatsapp' && conversation.serviceWindow?.status === 'open'
+    && conversation.status !== 'archived' && conversation.assigneeMembershipId !== null
+    && conversation.capabilities?.reply !== false && live.supervisorAgentId === null
+    && live.attachmentDraft === null && voiceDraft(live) === null;
   const items: Child[] = [];
   let lastDay = '';
   for (const message of timeline.value) {
@@ -960,7 +965,7 @@ function timelineView(state: AppState, live: LiveState, channel: string): Child 
       items.push(h('div', { class: 'daysep', role: 'separator' }, [h('span', {}, [day])]));
       lastDay = day;
     }
-    items.push(messageBubble(state, message, channel, inferredReadIds.has(message.id)));
+    items.push(messageBubble(state, message, channel, inferredReadIds.has(message.id), canQuote));
   }
   return h(
     'div',
@@ -995,7 +1000,7 @@ function timelineView(state: AppState, live: LiveState, channel: string): Child 
   );
 }
 
-function messageBubble(state: AppState, message: TimelineMessage, channel: string, inferredRead: boolean): HTMLElement {
+function messageBubble(state: AppState, message: TimelineMessage, channel: string, inferredRead: boolean, canQuote: boolean): HTMLElement {
   if (message.direction === 'reaction') {
     const removed = message.reaction_action === 'unreact';
     return h('article', { class: 'msg msg--reaction', 'data-message': message.id }, [
@@ -1023,6 +1028,7 @@ function messageBubble(state: AppState, message: TimelineMessage, channel: strin
   return h('article', { class: message.direction === 'out' ? 'msg msg--out' : 'msg msg--in', 'data-message': message.id }, [
     message.template_name === undefined || message.template_name === null ? null : h('div', { class: 'msg__template-label' }, [t(state, `قالب واتساب · ${message.template_name}`, `WhatsApp template · ${message.template_name}`)]),
     h('div', { class: heardUrl === null ? 'msg__bubble' : 'msg__bubble msg__bubble--voice' }, [
+      message.quoted_reply === undefined ? null : quotedMessage(state, message.quoted_reply.text),
       body,
       heardUrl === null ? null : voiceNote(state, heardUrl, message.direction === 'out' ? 'out' : 'in', t(state, 'رسالة صوتية', 'Voice message'), stored?.filename ?? t(state, 'رسالة-صوتية', 'voice-note')),
       imageUrl === null ? null : h('img', {
@@ -1043,8 +1049,19 @@ function messageBubble(state: AppState, message: TimelineMessage, channel: strin
       message.author_name ? h('span',{class:'msg__author'},[t(state,`أرسلها ${message.author_name}`,`Sent by ${message.author_name}`)]) : null,
       h('time', { datetime: message.at }, [clockTime(message.at, state.lang)]),
       ...deliveryNote(state, message, channel, inferredRead),
+      canQuote && message.direction === 'in' && message.provider_message_id ? button({
+        label: t(state, 'رد على الرسالة', 'Reply to message'), icon: 'reply', act: 'live-quote-reply', arg: message.id,
+        variant: 'ghost', small: true, extraClass: 'msg__reply', disabled: state.live.busy === 'send-reply',
+      }) : null,
     ]),
     message.seen_by && message.seen_by.length > 0 ? h('div',{class:'msg__team-seen',title:message.seen_by.map(reader=>`${reader.name} · ${clockTime(reader.seenAt,state.lang)}`).join('\n')},[icon('eye',12),t(state,`شاهدها ${message.seen_by.map(reader=>reader.name).join('، ')}`,`Seen by ${message.seen_by.map(reader=>reader.name).join(', ')}`)]) : null,
+  ]);
+}
+
+function quotedMessage(state: AppState, text: string | null): HTMLElement {
+  return h('blockquote', { class: 'msg__quote' }, [
+    h('strong', {}, [t(state, 'رد على رسالة العميل', 'Reply to customer message')]),
+    h('span', { dir: 'auto' }, [text?.trim() || t(state, 'رسالة العميل', 'Customer message')]),
   ]);
 }
 
@@ -1281,11 +1298,17 @@ function replyComposer(state: AppState, live: LiveState, conversation: Conversat
   const voice = voiceDraft(live);
   if (voice !== null) return voiceComposer(state, voice);
   const suggestions = slashSuggestions(state);
+  const quote = live.quotedReply?.conversationId === conversation.id ? live.quotedReply : null;
   return h('div', { class: 'composer__box' }, [
     // Always present, so opening the list never shifts the textarea to a new
     // position: the redraw matches children by position, and a moved textarea
     // would be rebuilt under the keystroke that opened the list.
     h('div', { class: 'composer__slash' }, [suggestions]),
+    quote === null ? null : h('div', { class: 'composer__quote' }, [
+      quotedMessage(state, quote.text),
+      button({ icon: 'close', act: 'live-quote-cancel', variant: 'ghost', small: true,
+        ariaLabel: t(state, 'إلغاء الاقتباس', 'Cancel quoted reply'), disabled: live.busy === 'send-reply' }),
+    ]),
     // The text is the element's **content**, not a `value` attribute: a textarea
     // ignores that attribute, so rendering it that way would empty the composer
     // on every re-render — and a realtime event mid-sentence is a re-render.
@@ -1310,10 +1333,10 @@ function replyComposer(state: AppState, live: LiveState, conversation: Conversat
       h('div', { class: 'composer__tools', role: 'group', 'aria-label': t(state, 'أدوات الرسالة', 'Message tools') }, [
         emojiPicker(state),
         quickReplyPicker(state),
-        attachmentPicker(state, conversation.channel),
-        conversation.channel === 'whatsapp' ? button({ icon: 'mic', act: 'live-voice-start', variant: 'ghost', small: true,
+        quote === null ? attachmentPicker(state, conversation.channel) : null,
+        quote === null && conversation.channel === 'whatsapp' ? button({ icon: 'mic', act: 'live-voice-start', variant: 'ghost', small: true,
           title: t(state, 'تسجيل رسالة صوتية', 'Record voice message'), ariaLabel: t(state, 'تسجيل رسالة صوتية', 'Record voice message'), extraClass: 'composer__tool' }) : null,
-        whatsappTemplateButton(state, conversation),
+        quote === null ? whatsappTemplateButton(state, conversation) : null,
       ]),
       button({
         label: t(state, 'إرسال', 'Send'),

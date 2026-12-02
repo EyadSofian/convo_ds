@@ -669,7 +669,10 @@ export class MetaWhatsAppTransport implements ChannelTransportPort {
       };
     }
     if (command.messageType === 'text' && command.text !== null && command.text !== '') {
-      return { ...base, type: 'text', text: { preview_url: false, body: command.text } };
+      return {
+        ...base, type: 'text', text: { preview_url: false, body: command.text },
+        ...(command.replyToProviderMessageId === undefined ? {} : { context: { message_id: command.replyToProviderMessageId } }),
+      };
     }
     return null;
   }

@@ -151,6 +151,7 @@ export interface OutboundMedia {
 
 export interface SendCommand {
   readonly media?: OutboundMedia;
+  readonly replyToProviderMessageId?: string;
   readonly assetIdentity: string;
   /** Linked Facebook Page for Instagram accounts authorized via Facebook Login. */
   readonly facebookPageId?: string | null;

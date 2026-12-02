@@ -39,6 +39,7 @@ import {
   searchWhatsAppTemplates,
   sendWhatsAppTemplate,
   sendReply,
+  selectQuotedReply,
 } from './inbox-actions.js';
 import {
   addNote,
@@ -1337,6 +1338,12 @@ export const LIVE_ACTIONS: Readonly<Record<string, LiveHandler>> = {
   },
 
   'live-inbox-send': async (context) => sendReply(context),
+  'live-quote-reply': async (context, id) => selectQuotedReply(context, id),
+  'live-quote-cancel': async (context) => {
+    context.live.quotedReply = null;
+    context.state.focusTarget = '.composer__input';
+    context.refresh();
+  },
   // The "/" list follows the caret; the page reports where it is after each keystroke.
   'live-slash': async (context, caret) => { trackSlash(context, Number(caret)); },
   'live-slash-move': async (context, step) => { moveSlash(context, Number(step)); },
