@@ -19,7 +19,7 @@ import { LifecycleService } from '../conversations/lifecycle.service.js';
 import { canReachContact } from '../contacts/contact.service.js';
 import { ConversationService } from '../conversations/conversation.service.js';
 import { readConversation, readDetail } from '../conversations/record.js';
-import { latestConversationInbound } from '../conversations/event-boundary.js';
+import { conversationEventBoundary, latestConversationInbound } from '../conversations/event-boundary.js';
 import { findQuickWhatsAppCustomer } from './quick-whatsapp-customer.js';
 import { ApiHttpError } from '../http-error.js';
 import { requireRow } from '../require-row.js';
@@ -548,12 +548,33 @@ export class OutboundService {
           }
         }
 
+        let quotedProviderId: string | null = null;
+        if (request.replyToMessageId !== undefined) {
+          if (connection.kind !== 'whatsapp' || conversationId === null || request.messageType !== 'text') {
+            throw new ApiHttpError(422, 'quoted_reply_unsupported', 'Quoted replies are available for text replies in a WhatsApp conversation.');
+          }
+          const boundary = conversationEventBoundary('conversation', 'original', 'original.occurred_at', { inboundOpeningEvent: true });
+          const original = await sql.query<{ provider_message_id: string }>(
+            `SELECT original.provider_message_id
+               FROM conversations conversation
+               JOIN inbound_events original ON ${boundary}
+              WHERE conversation.id=$1 AND original.id=$2 AND original.kind='message'
+                AND original.provider_message_id <> ''`,
+            [conversationId, request.replyToMessageId],
+          );
+          const message = original.rows[0];
+          if (message === undefined) {
+            throw new ApiHttpError(404, 'reply_message_not_found', 'Choose an incoming message in this conversation.');
+          }
+          quotedProviderId = message.provider_message_id;
+        }
+
         const inserted = await sql.query<{ id: string }>(
           `INSERT INTO outbound_messages
              (tenant_id, connection_id, peer_identity, conversation_id, author_membership, message_type,
               text_body, template_name, template_language, template_provider_id, template_components, template_preview, client_message_id,
-              permitted_owner_version)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14)
+              permitted_owner_version, reply_to_inbound_event_id, reply_to_provider_message_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16)
            RETURNING id::text`,
           [
             tenantId,
@@ -576,6 +597,8 @@ export class OutboundService {
             // between the queue and the wire. The re-check lands with the AI
             // path it exists for (OWN-02, OWN-03).
             ownership.version === 0 ? null : ownership.version,
+            request.replyToMessageId ?? null,
+            quotedProviderId,
           ],
         );
         const messageId = requireRow(inserted.rows, 'message insert returned no id').id;

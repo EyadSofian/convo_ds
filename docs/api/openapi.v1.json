@@ -11903,6 +11903,11 @@
             "minLength": 1,
             "maxLength": 190
           },
+          "replyToMessageId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "For a text reply in a WhatsApp conversation, the Inbox ID of an incoming message in that conversation."
+          },
           "messageType": {
             "type": "string",
             "example": "text"
@@ -12887,6 +12892,14 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "quoted_reply": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text"],
+            "properties": {
+              "text": { "type": ["string", "null"], "maxLength": 180 }
+            }
           },
           "direction": {
             "type": "string",

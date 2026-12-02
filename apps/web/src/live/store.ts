@@ -267,6 +267,7 @@ export interface LiveState {
   timelineCursor: string | null;
   /** What the operator has typed but not sent. Never sent on their behalf. */
   composer: string;
+  quotedReply: { readonly conversationId: string; readonly messageId: string; readonly text: string | null } | null;
   /** The workspace's saved replies, for the composer's picker and "/" shortcuts. */
   quickReplies: Resource<readonly QuickReply[]>;
   /** The "/shortcut" being typed in the reply box, while it is being typed. */
@@ -476,6 +477,7 @@ export function createLiveState(
     timeline: IDLE,
     timelineCursor: null,
     composer: '',
+    quotedReply: null,
     quickReplies: IDLE,
     slash: null,
     slashActive: 0,

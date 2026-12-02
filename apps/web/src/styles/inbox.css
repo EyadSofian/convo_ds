@@ -655,6 +655,43 @@
     text-align: start;
   }
 
+  .msg__quote {
+    margin: 0 0 var(--space-1);
+    min-inline-size: 0;
+    padding: var(--space-1) var(--space-2);
+    border-inline-start: 3px solid var(--accent-text);
+    border-radius: var(--radius-sm);
+    background: var(--surface-1);
+    font-size: var(--text-sm);
+    white-space: normal;
+  }
+
+  .msg__quote strong,
+  .msg__quote span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .msg__reply {
+    min-block-size: 24px;
+    padding: 0 var(--space-1);
+    font-size: var(--text-2xs);
+  }
+
+  .composer__quote {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-2);
+  }
+
+  .composer__quote .msg__quote {
+    flex: 1;
+    margin: 0;
+  }
+
   .msg__attachment-image {
     display: block;
     max-inline-size: min(176px, 100%);

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Conversation, WhatsAppTemplateCatalogueItem } from '../api/conversations.js';
 import { createState } from '../state.js';
 import type { LiveContext } from './actions.js';
-import { applyRealtimeEvent, claimConversation, loadInboxScreen, loadMoreWhatsAppTemplates, loadOlderMessages, loadSupervisorInbox, openConversation, startRealtime, openWhatsAppTemplates, refreshWhatsAppTemplates, searchWhatsAppTemplates, sendReply, sendWhatsAppTemplate, templateParameterKey } from './inbox-actions.js';
+import { applyRealtimeEvent, claimConversation, loadInboxScreen, loadMoreWhatsAppTemplates, loadOlderMessages, loadSupervisorInbox, openConversation, startRealtime, openWhatsAppTemplates, refreshWhatsAppTemplates, searchWhatsAppTemplates, selectQuotedReply, sendReply, sendWhatsAppTemplate, templateParameterKey } from './inbox-actions.js';
 import type { RealtimeEvent } from './realtime.js';
 import { loadOpenContact } from './contact-actions.js';
 import { claimInboxRead } from './inbox-lists.js';
@@ -155,6 +155,46 @@ describe('WhatsApp template inbox actions', () => {
     ctx.state.dialog = null;
     expect(await sendWhatsAppTemplate(ctx.context)).toBe(false);
     expect(templateParameterKey('button:0:1')).toBe('whatsappTemplateParameter_button_0_1');
+  });
+
+  it('keeps a selected quote through a send refusal and clears it after queuing', async () => {
+    const ctx = setup();
+    const { live } = ctx.state;
+    live.timeline = ready([
+      { id: 'outgoing', direction: 'out', provider_message_id: 'wamid.out' },
+      { id: 'media', direction: 'in', provider_message_id: 'wamid.media', text: null },
+      { id: 'incoming', direction: 'in', provider_message_id: 'wamid.original', text: 'What time?' },
+    ] as never, 1);
+    selectQuotedReply(ctx.context, 'outgoing');
+    expect(live.quotedReply).toBeNull();
+    selectQuotedReply(ctx.context, 'media');
+    expect(live.quotedReply?.text).toBeNull();
+    selectQuotedReply(ctx.context, 'incoming');
+    live.composer = 'At 6';
+    expect(await sendReply(ctx.context)).toBe(false);
+    expect(ctx.reply).toHaveBeenCalledWith('tenant-id', 'conversation-id', { text: 'At 6', clientMessageId: 'message-1', replyToMessageId: 'incoming' });
+    expect(live.quotedReply?.text).toBe('What time?');
+    ctx.reply.mockResolvedValueOnce({ ok: true, data: { id: 'queued' } });
+    expect(await sendReply(ctx.context)).toBe(true);
+    expect(live.quotedReply).toBeNull();
+  });
+
+  it('does not remove another conversation’s quote when the previous send completes', async () => {
+    const ctx = setup();
+    const { live } = ctx.state;
+    selectQuotedReply(ctx.context, 'missing');
+    live.openConversationId = null;
+    selectQuotedReply(ctx.context, 'missing');
+    live.openConversationId = 'conversation-id';
+    live.composer = 'Reply to the first customer';
+    let complete: ((reply: unknown) => void) | undefined;
+    ctx.reply.mockImplementationOnce(() => new Promise((resolve) => { complete = resolve; }));
+    const sent = sendReply(ctx.context);
+    live.openConversationId = 'another-conversation';
+    live.quotedReply = { conversationId: 'another-conversation', messageId: 'message', text: 'New question' };
+    complete?.({ ok: true, data: { id: 'first-send' } });
+    expect(await sent).toBe(true);
+    expect(live.quotedReply?.text).toBe('New question');
   });
 
   it('preserves typed free-form text and switches to the closed-window state after server expiry rejection', async () => {

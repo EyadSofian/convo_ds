@@ -174,6 +174,7 @@ export type TransitionCommand =
   | { readonly command: 'archive' };
 
 export interface TimelineMessage {
+  readonly quoted_reply?: { readonly text: string | null };
   readonly id: string;
   readonly direction: 'in' | 'out' | 'reaction';
   readonly at: string;
@@ -554,11 +555,11 @@ export class ConversationsApi {
   reply(
     tenantId: string,
     conversationId: string,
-    input: { readonly text: string; readonly clientMessageId: string },
+    input: { readonly text: string; readonly clientMessageId: string; readonly replyToMessageId?: string },
   ): Promise<ApiResult<OutboundMessage>> {
     return this.client.post<OutboundMessage>(
       `/tenants/${tenantId}/conversations/${conversationId}/messages`,
-      { body: { messageType: 'text', text: input.text, clientMessageId: input.clientMessageId } },
+      { body: { messageType: 'text', text: input.text, clientMessageId: input.clientMessageId, replyToMessageId: input.replyToMessageId } },
     );
   }
 

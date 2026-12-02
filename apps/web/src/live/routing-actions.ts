@@ -220,6 +220,7 @@ export async function releaseOwnConversation(context: LiveContext): Promise<bool
       context.live.collaborators = IDLE;
       context.live.assignees = IDLE;
       context.live.composer = '';
+      context.live.quotedReply = null;
       context.live.noteDraft = '';
       context.live.editingNoteId = null;
       context.live.noteEdit = '';
@@ -371,6 +372,7 @@ async function reloadConversation(context: LiveContext, conversationId: string):
       live.collaborators = failed(fresh.error);
       live.handoffs = failed(fresh.error);
       live.composer = '';
+      live.quotedReply = null;
       live.noteDraft = '';
     }
     context.refresh();
