@@ -650,6 +650,17 @@ describe('the report', () => {
     expect(renderAnalytics(screen()).textContent).not.toContain('Spend by template');
   });
 
+  it('formats whole minor-unit amounts in a zero-decimal currency in Arabic', () => {
+    const row = {
+      currency: 'JPY', campaign_id: null, campaign_name: null, template_name: null, template_language: null,
+      sent: 1, delivered: 1, replied: 0, reconciled_count: 1, estimated_amount_minor: '125',
+      committed_amount_minor: '125', reconciled_amount_minor: '125',
+    };
+    const root = renderAnalytics(screen(report({ spend_analysis: { totals: [row], campaigns: [], templates: [] } }), 'ar'));
+    expect(root.textContent).toContain('١٢٥');
+    expect(root.textContent).toContain('JPY');
+  });
+
   it('shows the Meta account, sender and template amounts in account currency', () => {
     const state = screen(report());
     state.live.metaWhatsAppSpend = { status: 'ready', loadedAt: 1, value: {
