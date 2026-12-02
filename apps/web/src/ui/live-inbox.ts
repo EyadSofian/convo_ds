@@ -562,7 +562,11 @@ function enumOptions(state: AppState, key: string): readonly { readonly value: s
 
 function filterLabel(state: AppState, definition: InboxFilterDefinition): string {
   const labels: Readonly<Record<InboxFilterDefinition['key'], readonly [string, string]>> = {
-    status: ['الحالة', 'Status'], assignment_state: ['الإسناد', 'Assignment'], assigned_agent_id: ['الوكيل', 'Agent'], team_id: ['الفريق', 'Team'], channel: ['القناة', 'Channel'], connection_id: ['الإنبوكس', 'Inbox'], label_id: ['التصنيف', 'Label'], priority: ['الأولوية', 'Priority'], unread: ['القراءة', 'Read state'], unreplied: ['بانتظار رد', 'Awaiting reply'], created_at: ['تاريخ الإنشاء', 'Created'], last_activity_at: ['آخر نشاط', 'Last activity'], waiting_since: ['بانتظار منذ', 'Waiting since'], customer_name: ['اسم العميل', 'Customer name'], customer_phone: ['هاتف العميل', 'Customer phone'], collaborator_id: ['متعاون', 'Collaborator'], participant_id: ['مشارك', 'Participant'], handoff_target_id: ['تحويل إلى', 'Handoff target'], campaign_id: ['الحملة', 'Campaign'], custom_field: ['حقل مخصص', 'Custom field'],
+    status: ['الحالة', 'Status'], assignment_state: ['الإسناد', 'Assignment'], assigned_agent_id: ['الوكيل', 'Agent'], team_id: ['الفريق', 'Team'], channel: ['القناة', 'Channel'], connection_id: ['الإنبوكس', 'Inbox'], label_id: ['التصنيف', 'Label'], priority: ['الأولوية', 'Priority'], unread: ['القراءة', 'Read state'], unreplied: ['بانتظار رد', 'Awaiting reply'], created_at: ['تاريخ الإنشاء', 'Created'], last_activity_at: ['آخر نشاط', 'Last activity'], waiting_since: ['بانتظار منذ', 'Waiting since'], customer_name: ['اسم العميل', 'Customer name'], customer_phone: ['هاتف العميل', 'Customer phone'], collaborator_id: ['متعاون', 'Collaborator'], participant_id: ['مشارك', 'Participant'], handoff_target_id: ['تحويل إلى', 'Handoff target'], campaign_id: ['الحملة', 'Campaign'],
+    campaign_seen: ['قرأ رسالة الحملة', 'Read campaign message'],
+    campaign_replied: ['ردّ على الحملة', 'Replied to campaign'],
+    campaign_seen_without_reply: ['قرأ رسالة الحملة ولم يردّ', 'Read campaign message without replying'],
+    custom_field: ['حقل مخصص', 'Custom field'],
   };
   const label = labels[definition.key];
   return t(state, label[0], label[1]);
@@ -582,6 +586,7 @@ function filterDescription(state: AppState, live: LiveState, filter: InboxFilter
   const operator = filter.key === 'label_id' && filter.operator === 'in'
     ? t(state, 'تطابق جميع التصنيفات', 'matches all labels')
     : operatorLabel(state, filter.operator);
+  if (definition?.valueType === 'campaign_id' && filter.key !== 'campaign_id') return `${name} · ${value}`;
   return `${name} ${operator}${value === '' ? '' : ` ${value}`}`;
 }
 
@@ -599,7 +604,7 @@ function filterValueLabel(state: AppState, live: LiveState, filter: InboxFilter,
     return rowsOf(live.connections).find((connection) => connection.id === value)?.display_name ?? pendingValue();
   }
   if (filter.key === 'label_id') return rowsOf(live.labels).find((label) => label.id === value)?.name ?? pendingValue();
-  if (filter.key === 'campaign_id') return rowsOf(live.campaigns).find((campaign) => campaign.id === value)?.name ?? pendingValue();
+  if (INBOX_FILTER_CATALOGUE.some((definition) => definition.key === filter.key && definition.valueType === 'campaign_id')) return rowsOf(live.campaigns).find((campaign) => campaign.id === value)?.name ?? pendingValue();
   return value;
 }
 

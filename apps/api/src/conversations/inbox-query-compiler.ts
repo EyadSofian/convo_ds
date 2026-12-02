@@ -74,6 +74,9 @@ function predicate(filter: InboxFilter, customFields: ReadonlyMap<string, InboxC
     case 'participant_id': return membershipExists('conversation_participants', 'participant', 'membership_id', filter, add, 'TRUE');
     case 'handoff_target_id': return membershipExists('conversation_handoffs', 'handoff', 'to_membership_id', filter, add, "handoff.state = 'pending'");
     case 'campaign_id': return campaignAttributionPredicate(filter, add);
+    case 'campaign_seen':
+    case 'campaign_replied':
+    case 'campaign_seen_without_reply': return campaignEngagementPredicate(filter.key, one());
     case 'custom_field': return customPredicate(filter, customFields.get(filter.fieldId ?? ''), add);
   }
 }
@@ -81,6 +84,28 @@ function predicate(filter: InboxFilter, customFields: ReadonlyMap<string, InboxC
 function campaignAttributionPredicate(filter: InboxFilter, add: (value: unknown) => string): string {
   const values = Array.isArray(filter.value) ? filter.value : [filter.value as string];
   return `c.id = ANY(ARRAY(SELECT attribution.conversation_id FROM campaign_conversation_attributions attribution WHERE attribution.campaign_id = ANY(${add(values)}::uuid[])))`;
+}
+
+function campaignEngagementPredicate(
+  key: 'campaign_seen' | 'campaign_replied' | 'campaign_seen_without_reply',
+  campaignId: string,
+): string {
+  // Use the same evidence as the broadcast recipient list.
+  const milestone = {
+    campaign_seen: "recipient.state = 'read'",
+    campaign_replied: "recipient.state IN ('accepted', 'delivered', 'read') AND campaign_recipient_replied(recipient.id)",
+    campaign_seen_without_reply: "recipient.state = 'read' AND NOT campaign_recipient_replied(recipient.id)",
+  }[key];
+  return `c.id IN (
+    SELECT attribution.conversation_id
+      FROM campaign_conversation_attributions attribution
+      JOIN campaign_recipients recipient
+        ON recipient.tenant_id = attribution.tenant_id AND recipient.id = attribution.recipient_id
+     WHERE attribution.tenant_id = app_current_tenant()
+       AND attribution.campaign_id = ${campaignId}::uuid
+       AND attribution.conversation_id IS NOT NULL
+       AND ${milestone}
+  )`;
 }
 
 function listOrOne(column: string, operator: string, one: () => string, many: () => string, cast: 'text' | 'uuid'): string {
