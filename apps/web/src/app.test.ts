@@ -76,7 +76,11 @@ class FakeApi {
       // Anything unscripted answers as an empty list — or, for the report, an
       // empty report — so a screen can load without every test naming every
       // request.
-      const body = path.split('?')[0]?.endsWith('/reports/campaigns') ? { data: EMPTY_REPORT } : { data: [] };
+      const pathname = path.split('?')[0];
+      const empty = pathname?.endsWith('/reports/campaigns/meta-spend')
+        ? { from: '2026-08-11', to: '2026-09-09', fetched_at: NOW.toISOString(), accounts: [] }
+        : pathname?.endsWith('/reports/campaigns') ? EMPTY_REPORT : [];
+      const body = { data: empty };
       return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     const reply = await (typeof route === 'function' ? route() : route);
@@ -627,12 +631,22 @@ describe('screens and preferences', () => {
     const api = signedIn();
     const { host } = start('#/analytics', api);
     await settle();
-    const before = api.calls.filter((call) => call.path.startsWith(`/tenants/${TENANT}/reports/campaigns`)).length;
+    const campaignReportCalls = () => api.calls.filter((call) => call.path.split('?')[0] === `/tenants/${TENANT}/reports/campaigns`);
+    const before = campaignReportCalls().length;
     host.go('#/analytics?channel=whatsapp');
     await settle();
-    const after = api.calls.filter((call) => call.path.startsWith(`/tenants/${TENANT}/reports/campaigns`));
+    const after = campaignReportCalls();
     expect(after.length).toBe(before + 1);
     expect(after.at(-1)?.path).toContain('channel=whatsapp');
+  });
+
+  it('keeps campaign analytics usable if Meta spend returns an invalid response', async () => {
+    const api = signedIn().on(`GET /tenants/${TENANT}/reports/campaigns/meta-spend`, { status: 200, body: { data: [] } });
+    const { app } = start('#/analytics', api);
+    await settle();
+    expect(app.state.live.campaignReport.status).toBe('ready');
+    expect(app.state.live.metaWhatsAppSpend).toMatchObject({ status: 'error', error: { code: 'invalid_response' } });
+    expect(document.querySelector('[data-report-ready]')).not.toBeNull();
   });
 
   it('loads automation data when the same-screen tab or draft route changes', async () => {

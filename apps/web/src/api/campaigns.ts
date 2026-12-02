@@ -432,12 +432,20 @@ export class CampaignsApi {
     const suffix = query.size === 0 ? '' : `?${query.toString()}`;
     return this.client.get(`/tenants/${tenantId}/reports/campaigns${suffix}`);
   }
-  metaSpend(tenantId: string, filters: CampaignReportFilterInput): Promise<ApiResult<MetaWhatsAppSpend>> {
+  async metaSpend(tenantId: string, filters: CampaignReportFilterInput): Promise<ApiResult<MetaWhatsAppSpend>> {
     const query = new URLSearchParams();
     if (filters.from !== '') query.set('from', filters.from);
     if (filters.to !== '') query.set('to', filters.to);
     const suffix = query.size === 0 ? '' : `?${query.toString()}`;
-    return this.client.get(`/tenants/${tenantId}/reports/campaigns/meta-spend${suffix}`);
+    const result = await this.client.get<MetaWhatsAppSpend | null>(`/tenants/${tenantId}/reports/campaigns/meta-spend${suffix}`);
+    if (!result.ok) return result;
+    const data = result.data;
+    if (data != null && Array.isArray(data.accounts) && [data.from, data.to, data.fetched_at].every(
+      (date) => typeof date === 'string' && Number.isFinite(Date.parse(date)),
+    )) return { ok: true, data };
+    return { ok: false, error: {
+      code: 'invalid_response', message: 'The Meta spend response could not be read.', requestId: null, status: null, details: [],
+    } };
   }
   operationsReport(tenantId: string, filters: OperationalReportFilterInput): Promise<ApiResult<OperationalReport>> {
     const query = reportFilterQuery(filters);
