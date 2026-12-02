@@ -630,9 +630,24 @@ describe('the report', () => {
     expect(renderAnalytics(screen(report({ campaigns: [] }))).textContent).toContain('No campaigns in this scope');
   });
 
-  it('shows costs only when there are any', () => {
-    expect(renderAnalytics(screen()).textContent).toContain('Reconciled');
-    expect(renderAnalytics(screen(report({ costs: [] }))).textContent).not.toContain('Reconciled');
+  it('shows reconciled spend and budget amounts by currency, campaign and template', () => {
+    const row = {
+      currency: 'USD', campaign_id: null, campaign_name: null, template_name: null, template_language: null,
+      sent: 6, delivered: 5, replied: 2, reconciled_count: 1, estimated_amount_minor: '250',
+      committed_amount_minor: null, reconciled_amount_minor: '125.5',
+    };
+    const analysis = {
+      totals: [row],
+      campaigns: [{ ...row, campaign_id: 'c-1', campaign_name: 'November outreach' }],
+      templates: [{ ...row, template_name: 'sales_offer', template_language: 'ar_EG' },
+        { ...row, reconciled_count: 0, reconciled_amount_minor: null }],
+    };
+    const body = renderAnalytics(screen(report({ spend_analysis: analysis }))).textContent;
+    for (const text of ['Spend overview', 'Spend by campaign', 'Spend by template', 'November outreach',
+      'sales_offer · ar_EG', 'USD 1.255', 'Unavailable', 'No recorded template']) expect(body).toContain(text);
+    expect(renderAnalytics(screen(report({ spend_analysis: { totals: [], campaigns: [], templates: [] } }))).textContent)
+      .toContain('No cost data in this scope.');
+    expect(renderAnalytics(screen()).textContent).not.toContain('Spend by template');
   });
 
   it('speaks Arabic by default', () => {

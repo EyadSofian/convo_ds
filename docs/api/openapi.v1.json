@@ -15404,6 +15404,25 @@
           }
         }
       },
+      "CampaignSpendRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["currency", "campaign_id", "campaign_name", "template_name", "template_language", "sent", "delivered", "replied", "reconciled_count", "estimated_amount_minor", "committed_amount_minor", "reconciled_amount_minor"],
+        "properties": {
+          "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+          "campaign_id": { "type": ["string", "null"], "format": "uuid" },
+          "campaign_name": { "type": ["string", "null"] },
+          "template_name": { "type": ["string", "null"] },
+          "template_language": { "type": ["string", "null"] },
+          "sent": { "type": "integer", "minimum": 0 },
+          "delivered": { "type": "integer", "minimum": 0 },
+          "replied": { "type": "integer", "minimum": 0 },
+          "reconciled_count": { "type": "integer", "minimum": 0 },
+          "estimated_amount_minor": { "type": "string" },
+          "committed_amount_minor": { "type": ["string", "null"] },
+          "reconciled_amount_minor": { "type": ["string", "null"], "description": "Sum of recorded amounts, or null when no recipient charge has been reconciled." }
+        }
+      },
       "CampaignReportError": {
         "type": "object",
         "additionalProperties": false,
@@ -15562,6 +15581,7 @@
           "current",
           "milestones",
           "costs",
+          "spend_analysis",
           "channels",
           "errors",
           "trend",
@@ -15701,6 +15721,16 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CampaignReportCost"
+            }
+          },
+          "spend_analysis": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["totals", "campaigns", "templates"],
+            "properties": {
+              "totals": { "type": "array", "items": { "$ref": "#/components/schemas/CampaignSpendRow" } },
+              "campaigns": { "type": "array", "items": { "$ref": "#/components/schemas/CampaignSpendRow" } },
+              "templates": { "type": "array", "items": { "$ref": "#/components/schemas/CampaignSpendRow" } }
             }
           },
           "channels": {

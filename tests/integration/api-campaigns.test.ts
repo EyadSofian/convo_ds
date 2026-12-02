@@ -412,6 +412,7 @@ describe('campaign API', () => {
           current: { failed: number };
           channels: { replied: number }[]; trend: { replied: number }[]; campaigns: { id: string; replied: number }[];
           errors: { code: string; count: number }[];
+          spend_analysis: unknown;
         } }).data;
       };
       const inboxMatches = async (campaignId: string, key: string) => {
@@ -447,6 +448,11 @@ describe('campaign API', () => {
       const report = await reportFor(first);
       expect(report.milestones).toMatchObject({ accepted: 3, delivered: 1, read: 0, replied: 1 });
       expect(report.current.failed).toBe(1);
+      expect(report.spend_analysis).toMatchObject({
+        totals: [{ currency: 'USD', sent: 3, delivered: 1, replied: 1, reconciled_amount_minor: null }],
+        campaigns: [{ campaign_id: first, sent: 3 }],
+        templates: [{ template_name: 'course_open', template_language: 'ar', replied: 1 }],
+      });
       expect(report.errors).toContainEqual({ code: 'provider_error_131026', count: 1 });
       expect(report.channels[0]?.replied).toBe(1);
       expect(report.trend[0]?.replied).toBe(1);
@@ -520,6 +526,14 @@ describe('campaign API', () => {
       await journal('read_status', '201000000004', burstMessage, later(302));
       await settle();
       expect((await reportFor(burst)).milestones).toMatchObject({ accepted: 1, delivered: 1, read: 1 });
+      await withTenant(api.pool, api.tenantId, (sql) => sql.query(
+        `UPDATE budget_reservations SET reconciled_amount_minor=125.5,reconciled_at=now()
+           WHERE execution_id IN (SELECT id FROM campaign_executions WHERE campaign_id=$1)`, [burst]));
+      expect((await reportFor(burst)).spend_analysis).toMatchObject({
+        totals: [{ reconciled_amount_minor: '125.500000', reconciled_count: 1 }],
+        campaigns: [{ campaign_id: burst, reconciled_amount_minor: '125.500000', reconciled_count: 1 }],
+        templates: [{ template_name: 'course_open', reconciled_amount_minor: '125.500000', reconciled_count: 1 }],
+      });
 
       // The export says the same thing, per recipient.
       const exported = await withTenant(api.pool, api.tenantId, (sql) => sql.query<{ replied_milestone: boolean; external_id: string }>(
@@ -1238,6 +1252,7 @@ describe('campaign API', () => {
     // the scoped recipients, so the KPI, the trend and the campaign row agree.
     type Scoped = {
       filters: Record<string, string | null>;
+      spend_analysis: unknown;
       definitions: { campaigns: number; executions: number };
       audience: { denominator: number };
       current: { denominator: number };
@@ -1256,6 +1271,11 @@ describe('campaign API', () => {
     const one = await scoped(`campaignId=${id}`);
     expect(one.filters).toEqual({ from: null, to: null, channel: null, campaign_id: id });
     expect(one.definitions).toEqual({ campaigns: 1, executions: 1 });
+    expect(one.spend_analysis).toMatchObject({
+      totals: [{ currency: 'USD', reconciled_amount_minor: null, reconciled_count: 0 }],
+      campaigns: [{ campaign_id: id, currency: 'USD', reconciled_amount_minor: null }],
+      templates: [{ template_name: null, currency: 'USD', reconciled_amount_minor: null }],
+    });
     expect(one.campaigns.map((row) => row.id)).toEqual([id]);
     const row = one.campaigns[0]!;
     expect(one.current.denominator).toBe(row.denominator);

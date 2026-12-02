@@ -129,6 +129,21 @@ export interface CampaignReportCampaign {
   readonly fresh_through: string;
 }
 
+export interface CampaignSpendRow {
+  readonly currency: string;
+  readonly campaign_id: string | null;
+  readonly campaign_name: string | null;
+  readonly template_name: string | null;
+  readonly template_language: string | null;
+  readonly sent: number;
+  readonly delivered: number;
+  readonly replied: number;
+  readonly reconciled_count: number;
+  readonly estimated_amount_minor: string;
+  readonly committed_amount_minor: string | null;
+  readonly reconciled_amount_minor: string | null;
+}
+
 export interface CampaignReport {
   readonly generated_at: string;
   readonly fresh_through: string;
@@ -148,6 +163,11 @@ export interface CampaignReport {
   };
   readonly milestones: { readonly denominator: number; readonly accepted: number; readonly delivered: number; readonly read: number; readonly replied: number };
   readonly costs: readonly { readonly currency: string; readonly estimated_amount_minor: string; readonly committed_amount_minor: string; readonly reconciled_amount_minor: string }[];
+  readonly spend_analysis?: {
+    readonly totals: readonly CampaignSpendRow[];
+    readonly campaigns: readonly CampaignSpendRow[];
+    readonly templates: readonly CampaignSpendRow[];
+  };
   readonly leads: {
     readonly total: number; readonly new: number; readonly existing: number; readonly repeat: number;
     readonly won: number; readonly lost: number; readonly unqualified: number;
