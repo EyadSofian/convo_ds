@@ -630,9 +630,77 @@ describe('the report', () => {
     expect(renderAnalytics(screen(report({ campaigns: [] }))).textContent).toContain('No campaigns in this scope');
   });
 
-  it('shows costs only when there are any', () => {
-    expect(renderAnalytics(screen()).textContent).toContain('Reconciled');
-    expect(renderAnalytics(screen(report({ costs: [] }))).textContent).not.toContain('Reconciled');
+  it('shows reconciled spend and budget amounts by currency, campaign and template', () => {
+    const row = {
+      currency: 'USD', campaign_id: null, campaign_name: null, template_name: null, template_language: null,
+      sent: 6, delivered: 5, replied: 2, reconciled_count: 1, estimated_amount_minor: '250',
+      committed_amount_minor: null, reconciled_amount_minor: '125.5',
+    };
+    const analysis = {
+      totals: [row],
+      campaigns: [{ ...row, campaign_id: 'c-1', campaign_name: 'November outreach' }],
+      templates: [{ ...row, template_name: 'sales_offer', template_language: 'ar_EG' },
+        { ...row, reconciled_count: 0, reconciled_amount_minor: null }],
+    };
+    const body = renderAnalytics(screen(report({ spend_analysis: analysis }))).textContent;
+    for (const text of ['Spend overview', 'Spend by campaign', 'Spend by template', 'November outreach',
+      'sales_offer · ar_EG', 'USD 1.255', 'Unavailable', 'No recorded template']) expect(body).toContain(text);
+    expect(renderAnalytics(screen(report({ spend_analysis: { totals: [], campaigns: [], templates: [] } }))).textContent)
+      .toContain('No cost data in this scope.');
+    expect(renderAnalytics(screen()).textContent).not.toContain('Spend by template');
+  });
+
+  it('formats whole minor-unit amounts in a zero-decimal currency in Arabic', () => {
+    const row = {
+      currency: 'JPY', campaign_id: null, campaign_name: null, template_name: null, template_language: null,
+      sent: 1, delivered: 1, replied: 0, reconciled_count: 1, estimated_amount_minor: '125',
+      committed_amount_minor: '125', reconciled_amount_minor: '125',
+    };
+    const root = renderAnalytics(screen(report({ spend_analysis: { totals: [row], campaigns: [], templates: [] } }), 'ar'));
+    expect(root.textContent).toContain('١٢٥');
+    expect(root.textContent).toContain('JPY');
+  });
+
+  it('shows the Meta account, sender and template amounts in account currency', () => {
+    const state = screen(report());
+    state.live.metaWhatsAppSpend = { status: 'ready', loadedAt: 1, value: {
+      from: '2026-09-01', to: '2026-09-09', fetched_at: '2026-09-10T09:00:00Z', accounts: [{
+        id: '123', name: 'Digital School Meta', currency: 'USD', total: { delivered: 40, cost: 4.25 },
+        phones: [{ number: '201111111111', delivered: 40, cost: 4.25 }],
+        templates: [{ id: '234', name: 'welcome', language: 'ar_EG', delivered: 40, cost: null }],
+        pricing_status: 'available', template_status: 'available',
+      }],
+    } };
+    const body = renderAnalytics(state).textContent;
+    for (const text of ['WhatsApp costs from Meta', 'Digital School Meta', '201111111111',
+      'USD 4.25', 'welcome · ar_EG', 'Unavailable', '1 Sept 2026']) expect(body).toContain(text);
+  });
+
+  it.each(['available', 'insights_disabled', 'no_templates', 'partial', 'unavailable'] as const)(
+    'renders empty and unavailable metrics when template status is %s', (status) => {
+      const state = screen(report(), 'ar');
+      const common = {
+        id: '123', name: 'Digital School Meta', currency: null,
+        templates: [], phones: [], template_status: status, pricing_status: 'available' as const,
+      };
+      state.live.metaWhatsAppSpend = { status: 'ready', loadedAt: 1, value: {
+        from: '2026-09-01', to: '2026-09-09', fetched_at: NOW.toISOString(), accounts: [
+          { ...common, total: null },
+          { ...common, total: { delivered: null, cost: 4 } },
+          { ...common, total: { delivered: 0, cost: 0 } },
+        ],
+      } };
+      const body = renderAnalytics(state).textContent;
+      expect(body).toContain('تكلفة واتساب من Meta');
+      expect(body).toContain('تعذّر جلب تكلفة الحساب');
+      expect(body).toContain('غير متاح');
+    },
+  );
+
+  it('shows progress while loading the Meta spend section', () => {
+    const state = screen(report());
+    state.live.metaWhatsAppSpend = { status: 'loading' };
+    expect(renderAnalytics(state).textContent).toContain('Loading costs from Meta');
   });
 
   it('speaks Arabic by default', () => {

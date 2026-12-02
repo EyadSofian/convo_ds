@@ -19,3 +19,5 @@ export type {
   InstanceCapabilities,
   InstanceDescriptor,
 } from './instance.js';
+
+export type { MetaSpendAmount, MetaSpendAccount, MetaSpendTemplate, MetaWhatsAppSpend } from './meta-whatsapp-spend.js';

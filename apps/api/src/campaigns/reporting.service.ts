@@ -5,6 +5,21 @@ import { AuthorizationService } from '../authorization/authorization.service.js'
 import { requireRow } from '../require-row.js';
 import type { CampaignReportFilters } from './campaign-request.js';
 
+export interface CampaignSpendRow {
+  readonly currency: string;
+  readonly campaign_id: string | null;
+  readonly campaign_name: string | null;
+  readonly template_name: string | null;
+  readonly template_language: string | null;
+  readonly sent: number;
+  readonly delivered: number;
+  readonly replied: number;
+  readonly reconciled_count: number;
+  readonly estimated_amount_minor: string;
+  readonly committed_amount_minor: string | null;
+  readonly reconciled_amount_minor: string | null;
+}
+
 export interface CampaignReport {
   readonly generated_at: string;
   readonly fresh_through: string;
@@ -44,6 +59,11 @@ export interface CampaignReport {
     readonly committed_amount_minor: string;
     readonly reconciled_amount_minor: string;
   }[];
+  readonly spend_analysis: {
+    readonly totals: readonly CampaignSpendRow[];
+    readonly campaigns: readonly CampaignSpendRow[];
+    readonly templates: readonly CampaignSpendRow[];
+  };
   /** Imported leads are counted by import date, independently of dispatch receipts. */
   readonly leads: {
     readonly total: number; readonly new: number; readonly existing: number; readonly repeat: number;
@@ -151,7 +171,7 @@ export function reportQuery(sql: SqlExecutor, filters: CampaignReportFilters) {
          AND (p.campaign_id IS NULL OR c.id=p.campaign_id)
     ),
     scoped_executions AS (
-      SELECT e.id,e.campaign_id,e.audience_snapshot_id,e.launched_at,e.started_at,e.completed_at
+      SELECT e.id,e.campaign_id,e.revision_id,e.audience_snapshot_id,e.launched_at,e.started_at,e.completed_at
         FROM campaign_executions e
         JOIN scoped_campaigns c ON c.id=e.campaign_id
         CROSS JOIN params p
@@ -248,6 +268,36 @@ export function reportQuery(sql: SqlExecutor, filters: CampaignReportFilters) {
              coalesce(sum(reconciled_amount_minor),0)::text AS reconciled_amount_minor
         FROM scoped_rows WHERE currency IS NOT NULL GROUP BY currency ORDER BY currency
     ),
+    spend_inputs AS (
+      SELECT r.*,c.name AS campaign_name,
+             revision.content #>> '{template,name}' AS template_name,
+             revision.content #>> '{template,language}' AS template_language
+        FROM scoped_rows r
+        JOIN scoped_executions e ON e.id=r.execution_id
+        JOIN scoped_campaigns c ON c.id=e.campaign_id
+        JOIN campaign_revisions revision ON revision.id=e.revision_id
+       WHERE r.currency IS NOT NULL
+    ),
+    spend_rows AS (
+      SELECT currency,campaign_id::text,campaign_name,template_name,template_language,
+             CASE WHEN grouping(campaign_id)=0 THEN 'campaigns'
+                  WHEN grouping(template_name)=0 THEN 'templates' ELSE 'totals' END AS bucket,
+             count(*) FILTER (WHERE accepted_milestone)::int AS sent,
+             count(*) FILTER (WHERE delivered_milestone)::int AS delivered,
+             count(*) FILTER (WHERE replied_milestone)::int AS replied,
+             count(reconciled_amount_minor)::int AS reconciled_count,
+             sum(estimated_amount_minor)::text AS estimated_amount_minor,
+             sum(committed_amount_minor)::text AS committed_amount_minor,
+             sum(reconciled_amount_minor)::text AS reconciled_amount_minor
+        FROM spend_inputs
+       GROUP BY GROUPING SETS ((currency), (currency,campaign_id,campaign_name),
+                              (currency,template_name,template_language))
+    ),
+    spend_buckets AS (
+      SELECT bucket,jsonb_agg(to_jsonb(s) - 'bucket'
+        ORDER BY currency,reconciled_amount_minor::numeric DESC NULLS LAST,campaign_name,template_name,template_language,campaign_id) AS rows
+        FROM spend_rows s GROUP BY bucket
+    ),
     channel_rows AS (
       SELECT channel_kind AS kind,count(*)::int AS denominator,
              count(*) FILTER (WHERE accepted_milestone)::int AS accepted,
@@ -302,6 +352,10 @@ export function reportQuery(sql: SqlExecutor, filters: CampaignReportFilters) {
       'current',to_jsonb(cc) - 'fresh_through',
       'milestones',to_jsonb(mc),
       'costs',coalesce((SELECT jsonb_agg(to_jsonb(x)) FROM cost_rows x),'[]'::jsonb),
+      'spend_analysis',jsonb_build_object(
+        'totals',coalesce((SELECT rows FROM spend_buckets WHERE bucket='totals'),'[]'::jsonb),
+        'campaigns',coalesce((SELECT rows FROM spend_buckets WHERE bucket='campaigns'),'[]'::jsonb),
+        'templates',coalesce((SELECT rows FROM spend_buckets WHERE bucket='templates'),'[]'::jsonb)),
       'leads',to_jsonb(lt) || jsonb_build_object(
         'by_course',coalesce((SELECT jsonb_agg(to_jsonb(x)) FROM lead_courses x),'[]'::jsonb),
         'by_source',coalesce((SELECT jsonb_agg(to_jsonb(x)) FROM lead_sources x),'[]'::jsonb),

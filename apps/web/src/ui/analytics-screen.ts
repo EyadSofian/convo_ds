@@ -1,4 +1,4 @@
-import type { AssignmentReportRow, CampaignReport, CampaignReportExport, CampaignReportTrendDay, OperationalReport, ResponseReport, ResolutionReport, TimingChannelReportRow, TimingReportRow } from '../api/campaigns.js';
+import type { AssignmentReportRow, CampaignReport, CampaignReportExport, CampaignReportTrendDay, CampaignSpendRow, OperationalReport, ResponseReport, ResolutionReport, TimingChannelReportRow, TimingReportRow } from '../api/campaigns.js';
 import type { Child } from '../dom.js';
 import { h } from '../dom.js';
 import { dateFormat, formatNumber, numberFormat } from '../format.js';
@@ -6,6 +6,7 @@ import { formatHash } from '../router.js';
 import type { IconName } from '../icons.js';
 import { icon } from '../icons.js';
 import type { AppState } from '../state.js';
+import { renderMetaWhatsAppSpend } from './meta-whatsapp-spend.js';
 import { routeParamsFor } from '../state.js';
 import { campaignStateBadge } from './campaigns-screen.js';
 import type { Hue } from './charts.js';
@@ -847,6 +848,8 @@ function reportBody(state: AppState, report: CampaignReport): readonly Child[] {
     exportStatus(state),
     campaignHero(state, report),
     kpiStrip(state, report),
+    renderMetaWhatsAppSpend(state),
+    spendOverview(state, report),
     recipients === 0
       ? panel(t(state, 'مسار التسليم', 'Delivery funnel'), [
           emptyState({
@@ -860,7 +863,7 @@ function reportBody(state: AppState, report: CampaignReport): readonly Child[] {
     campaignComparison(state, report),
     leadPerformance(state, report),
     campaignTable(state, report),
-    costs(state, report),
+    ...spendBreakdown(state, report),
   ];
 }
 
@@ -1256,26 +1259,76 @@ function campaignInboxLink(state: AppState, campaignId: string): HTMLElement {
   ]);
 }
 
-function costs(state: AppState, report: CampaignReport): HTMLElement | null {
-  if (report.costs.length === 0) return null;
-  return panel(t(state, 'التكلفة', 'Cost'), [
-    h('div', { class: 'tablewrap' }, [
-      h('table', { class: 'table table--compact' }, [
-        h('thead', {}, [h('tr', {}, [
-          h('th', { scope: 'col' }, [t(state, 'العملة', 'Currency')]),
-          h('th', { scope: 'col', class: 'num' }, [t(state, 'مقدّرة', 'Estimated')]),
-          h('th', { scope: 'col', class: 'num' }, [t(state, 'محجوزة', 'Committed')]),
-          h('th', { scope: 'col', class: 'num' }, [t(state, 'مطابقة مع المزوّد', 'Reconciled')]),
-        ])]),
-        h('tbody', {}, report.costs.map((cost) => h('tr', {}, [
-          h('td', {}, [isolated(cost.currency)]),
-          h('td', { class: 'num' }, [isolated(cost.estimated_amount_minor, true)]),
-          h('td', { class: 'num' }, [isolated(cost.committed_amount_minor, true)]),
-          h('td', { class: 'num' }, [isolated(cost.reconciled_amount_minor, true)]),
-        ]))),
-      ]),
-    ]),
-  ], { flush: true, description: t(state, 'المقدّر والمحجوز والمطابق أرقام منفصلة ولا تُجمع.', 'Estimated, committed and reconciled are separate figures and are not added together.') });
+function spendOverview(state: AppState, report: CampaignReport): HTMLElement {
+  const rows = report.spend_analysis?.totals ?? [];
+  return panel(t(state, 'نظرة عامة على الإنفاق', 'Spend overview'), [
+    rows.length === 0
+      ? h('p', { class: 'empty-copy' }, [t(state, 'لا توجد بيانات تكلفة في النطاق الحالي.', 'No cost data in this scope.')])
+      : spendTable(state, rows, 'currency'),
+  ], {
+    description: t(state,
+      'الإنفاق المطابق هو المبلغ المسجّل من تسوية الفاتورة. عند غياب التسوية يظهر «غير متاح». التقدير والمبلغ الملتزم به محسوبان من ميزانية الحملة.',
+      'Reconciled spend comes from billing reconciliation. If no reconciliation exists, spend shows as unavailable. Estimated and committed amounts come from the campaign budget.'),
+  });
+}
+
+function spendBreakdown(state: AppState, report: CampaignReport): readonly Child[] {
+  const analysis = report.spend_analysis;
+  if (analysis === undefined || analysis.totals.length === 0) return [];
+  return [
+    panel(t(state, 'الإنفاق حسب الحملة', 'Spend by campaign'), [spendTable(state, analysis.campaigns, 'campaign')], { flush: true }),
+    panel(t(state, 'الإنفاق حسب القالب', 'Spend by template'), [spendTable(state, analysis.templates, 'template')], { flush: true }),
+  ];
+}
+
+function spendTable(state: AppState, rows: readonly CampaignSpendRow[], group: 'currency' | 'campaign' | 'template'): HTMLElement {
+  const heading = {
+    currency: t(state, 'العملة', 'Currency'),
+    campaign: t(state, 'الحملة', 'Campaign'),
+    template: t(state, 'القالب', 'Template'),
+  }[group];
+  const count = (value: number) => h('td', { class: 'num' }, [formatNumber(value, state.lang)]);
+  const money = (amount: string | null, currency: string) => h('td', { class: 'num' }, [
+    amount === null ? t(state, 'غير متاح', 'Unavailable') : isolated(formatSpend(amount, currency, state.lang)),
+  ]);
+  return h('div', { class: 'tablewrap' }, [h('table', { class: 'table table--compact' }, [
+    h('thead', {}, [h('tr', {}, [
+      h('th', { scope: 'col' }, [heading]),
+      ...[
+        t(state, 'أُرسلت', 'Sent'), t(state, 'سُلّمت', 'Delivered'), t(state, 'ردّوا', 'Replied'),
+        t(state, 'مقدّر من الميزانية', 'Budget estimate'), t(state, 'ملتزم به من الميزانية', 'Budget committed'),
+        t(state, 'الإنفاق المطابق', 'Reconciled spend'), t(state, 'رسائل لها تسوية', 'Reconciled messages'),
+      ].map((label) => h('th', { scope: 'col', class: 'num' }, [label])),
+    ])]),
+    h('tbody', {}, rows.map((row) => {
+      const name = {
+        currency: row.currency,
+        campaign: row.campaign_name,
+        template: row.template_name === null
+          ? t(state, 'بدون قالب مسجّل', 'No recorded template')
+          : [row.template_name, row.template_language].filter(Boolean).join(' · '),
+      }[group];
+      return h('tr', {}, [
+        h('th', { scope: 'row' }, [name]),
+        count(row.sent), count(row.delivered), count(row.replied),
+        money(row.estimated_amount_minor, row.currency), money(row.committed_amount_minor, row.currency),
+        money(row.reconciled_amount_minor, row.currency), count(row.reconciled_count),
+      ]);
+    })),
+  ])]);
+}
+
+function formatSpend(minor: string, currency: string, lang: AppState['lang']): string {
+  const options = { style: 'currency', currency, currencyDisplay: 'code' } as const;
+  const locale = lang === 'ar' ? 'ar-EG' : 'en';
+  const minorDigits = new Intl.NumberFormat(locale, options).resolvedOptions().maximumFractionDigits!;
+  // Move the decimal before handing the exact amount to Intl.NumberFormat.
+  const [whole = '0', fraction = ''] = minor.split('.');
+  const digits = whole.padStart(minorDigits + 1, '0') + fraction;
+  const split = digits.length - minorDigits - fraction.length;
+  const decimal = `${digits.slice(0, split)}.${digits.slice(split) || '0'}`;
+  const formatter = new Intl.NumberFormat(locale, { ...options, maximumFractionDigits: minorDigits + 6 });
+  return formatter.format(decimal as unknown as number);
 }
 
 /* ----------------------------------------------------------------- export -- */

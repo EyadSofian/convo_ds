@@ -1,3 +1,5 @@
+import type { MetaSpendAccount } from '@convo/contracts';
+import type { SpendTemplate } from './meta-whatsapp-spend.js';
 import type { ChannelKind, ConnectionCheck, SendCommand, SendOutcome } from '@convo/domain';
 
 /** Safe profile-failure category for a retry queue; never contains provider PII. */
@@ -44,6 +46,7 @@ export interface ChannelTransportPort {
     credential: string,
     wabaId: string,
   ): Promise<TemplateFetchResult>;
+  fetchWhatsAppSpend?(credential: string, wabaId: string, from: number, to: number, templates: readonly SpendTemplate[]): Promise<MetaSpendAccount>;
   /** Subscribe this token's Meta app to a WABA; never unsubscribe other apps. */
   subscribeWhatsAppWaba?(credential: string, wabaId: string): Promise<ProviderMutationResult>;
   /**

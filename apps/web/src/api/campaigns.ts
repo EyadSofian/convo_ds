@@ -1,3 +1,4 @@
+import type { MetaWhatsAppSpend } from '@convo/contracts';
 import { API_BASE_URL, ApiClient, type ApiResult, type PagedData } from './client.js';
 import type { LeadSheetRow } from '../lead-sheet.js';
 import type { ChannelConnection } from './channels.js';
@@ -129,6 +130,21 @@ export interface CampaignReportCampaign {
   readonly fresh_through: string;
 }
 
+export interface CampaignSpendRow {
+  readonly currency: string;
+  readonly campaign_id: string | null;
+  readonly campaign_name: string | null;
+  readonly template_name: string | null;
+  readonly template_language: string | null;
+  readonly sent: number;
+  readonly delivered: number;
+  readonly replied: number;
+  readonly reconciled_count: number;
+  readonly estimated_amount_minor: string;
+  readonly committed_amount_minor: string | null;
+  readonly reconciled_amount_minor: string | null;
+}
+
 export interface CampaignReport {
   readonly generated_at: string;
   readonly fresh_through: string;
@@ -148,6 +164,11 @@ export interface CampaignReport {
   };
   readonly milestones: { readonly denominator: number; readonly accepted: number; readonly delivered: number; readonly read: number; readonly replied: number };
   readonly costs: readonly { readonly currency: string; readonly estimated_amount_minor: string; readonly committed_amount_minor: string; readonly reconciled_amount_minor: string }[];
+  readonly spend_analysis?: {
+    readonly totals: readonly CampaignSpendRow[];
+    readonly campaigns: readonly CampaignSpendRow[];
+    readonly templates: readonly CampaignSpendRow[];
+  };
   readonly leads: {
     readonly total: number; readonly new: number; readonly existing: number; readonly repeat: number;
     readonly won: number; readonly lost: number; readonly unqualified: number;
@@ -410,6 +431,21 @@ export class CampaignsApi {
     }
     const suffix = query.size === 0 ? '' : `?${query.toString()}`;
     return this.client.get(`/tenants/${tenantId}/reports/campaigns${suffix}`);
+  }
+  async metaSpend(tenantId: string, filters: CampaignReportFilterInput): Promise<ApiResult<MetaWhatsAppSpend>> {
+    const query = new URLSearchParams();
+    if (filters.from !== '') query.set('from', filters.from);
+    if (filters.to !== '') query.set('to', filters.to);
+    const suffix = query.size === 0 ? '' : `?${query.toString()}`;
+    const result = await this.client.get<MetaWhatsAppSpend | null>(`/tenants/${tenantId}/reports/campaigns/meta-spend${suffix}`);
+    if (!result.ok) return result;
+    const data = result.data;
+    if (data != null && Array.isArray(data.accounts) && [data.from, data.to, data.fetched_at].every(
+      (date) => typeof date === 'string' && Number.isFinite(Date.parse(date)),
+    )) return { ok: true, data };
+    return { ok: false, error: {
+      code: 'invalid_response', message: 'The Meta spend response could not be read.', requestId: null, status: null, details: [],
+    } };
   }
   operationsReport(tenantId: string, filters: OperationalReportFilterInput): Promise<ApiResult<OperationalReport>> {
     const query = reportFilterQuery(filters);

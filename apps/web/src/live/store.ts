@@ -1,3 +1,4 @@
+import type { MetaWhatsAppSpend } from '@convo/contracts';
 import type { CrmSettings } from '../api/people.js';
 import type { AttachmentDraft } from './chat-attachment.js';
 import type { InboxLine } from '../api/conversations.js';
@@ -346,6 +347,7 @@ export interface LiveState {
   campaignRecipientFilter: RecipientFilter;
   campaignLeads: Resource<readonly CampaignLead[]>;
   campaignReport: Resource<CampaignReport>;
+  metaWhatsAppSpend: Resource<MetaWhatsAppSpend>;
   operationalReport: Resource<OperationalReport>;
   assignmentReport: Resource<readonly AssignmentReportRow[]>;
   responseReport: Resource<ResponseReport>;
@@ -510,6 +512,7 @@ export function createLiveState(
     campaignRecipientFilter: 'all',
     campaignLeads: IDLE,
     campaignReport: IDLE,
+    metaWhatsAppSpend: IDLE,
     operationalReport: IDLE,
     assignmentReport: IDLE,
     responseReport: IDLE,

@@ -56,7 +56,16 @@ export async function loadCampaignReport(context: LiveContext): Promise<void> {
   const generation = beginAnalyticsRequest(context);
   const filters = context.state.analyticsFilters;
   context.live.campaignReport = refetching(context.live, context.live.campaignReport);
+  const showMeta = hasPermission(context.live, 'channel.manage') && hasPermission(context.live, 'report.read')
+    && filters.campaignId === '' && (filters.channel === '' || filters.channel === 'whatsapp');
+  context.live.metaWhatsAppSpend = showMeta ? LOADING : { status: 'idle' };
   context.refresh();
+  const meta = showMeta ? context.live.campaignsApi.metaSpend(tenantId, filters).then((result) => {
+    if (context.live.analyticsRequestGeneration === generation && currentTenantId(context.live) === tenantId) {
+      context.live.metaWhatsAppSpend = fromResult(result, context.now());
+      context.refresh();
+    }
+  }) : null;
   const result = await context.live.campaignsApi.report(tenantId, filters);
   if (context.live.analyticsRequestGeneration !== generation) return;
   context.live.campaignReport = fromResult(result, context.now());
@@ -64,6 +73,7 @@ export async function loadCampaignReport(context: LiveContext): Promise<void> {
     context.live.reportCampaigns = result.data.campaigns.map((campaign) => ({ id: campaign.id, name: campaign.name }));
   }
   context.refresh();
+  await meta;
 }
 
 /** Reads the operational report from its own server projection. */
