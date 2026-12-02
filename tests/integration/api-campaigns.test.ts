@@ -414,6 +414,12 @@ describe('campaign API', () => {
           errors: { code: string; count: number }[];
         } }).data;
       };
+      const inboxMatches = async (campaignId: string, key: string) => {
+        const filter = encodeURIComponent(JSON.stringify({ key, operator: 'eq', value: campaignId }));
+        const result = await send(api, 'GET', `/conversations?queue=all&filter=${filter}`);
+        expect(result.statusCode, result.body).toBe(200);
+        return (result.json() as { data: { id: string }[] }).data.map((row) => row.id);
+      };
       const repliedIn = async (campaignId: string) => {
         const answer = await send(api, 'GET', `/campaigns/${campaignId}/recipients`);
         expect(answer.statusCode, answer.body).toBe(200);
@@ -455,6 +461,8 @@ describe('campaign API', () => {
       const replierThread = recipients.find((row) => row.external_id === replier)?.conversation_id ?? null;
       expect(replierThread).toMatch(/^[0-9a-f-]{36}$/);
       expect((await send(api, 'GET', `/conversations/${String(replierThread)}`)).statusCode).toBe(200);
+      expect(await inboxMatches(first, 'campaign_replied')).toEqual([replierThread]);
+      expect(await inboxMatches(first, 'campaign_seen')).toEqual([]);
 
       // A later broadcast takes the replies after it; the first one keeps its own.
       const second = await launch('second', 'student 4', 1);
@@ -488,6 +496,12 @@ describe('campaign API', () => {
       await journal('read_status', delivered, await providerIdOf('first', delivered), later(200));
       await settle();
       expect((await repliedIn(first)).find((row) => row.external_id === delivered)).toMatchObject({ state: 'read', seen: true });
+      const seenThread = (await repliedIn(first)).find((row) => row.external_id === delivered)?.conversation_id;
+      expect(seenThread).toMatch(/^[0-9a-f-]{36}$/);
+      expect(await inboxMatches(first, 'campaign_seen')).toEqual([seenThread]);
+      expect(await inboxMatches(first, 'campaign_seen_without_reply')).toEqual([seenThread]);
+      expect(await inboxMatches(second, 'campaign_seen')).toEqual([]);
+      expect(await inboxMatches(second, 'campaign_replied')).toEqual([seenThread]);
 
       // A broadcast's three receipts arrive in one burst and are normalised
       // together, so they share an `observed_at`. Every one of them still has

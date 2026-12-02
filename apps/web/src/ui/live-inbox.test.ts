@@ -365,7 +365,7 @@ describe('Inbox list controls', () => {
     app.live.labels = ready([{ id: 'label-1', name: 'VIP', color: '#123456', state: 'active' }, { id: 'label-2', name: 'Old', state: 'retired' }] as never, 1);
     app.live.campaigns = ready([{ id: 'campaign-1', name: 'Intake' }] as never, 1);
     app.openMenu = 'inbox-filters';
-    for (const key of ['assigned_agent_id', 'team_id', 'connection_id', 'campaign_id'] as const) {
+    for (const key of ['assigned_agent_id', 'team_id', 'connection_id', 'campaign_id', 'campaign_seen', 'campaign_replied', 'campaign_seen_without_reply'] as const) {
       app.dialogForm = { inboxFilterKey: key, inboxFilterOperator: 'eq' };
       const root = renderInbox(app);
       expect(root.querySelector('select[data-form="inboxFilterValue"]')?.textContent).not.toBe('');
@@ -385,6 +385,7 @@ describe('Inbox list controls', () => {
       { key: 'connection_id', operator: 'eq', value: 'connection-1' },
       { key: 'label_id', operator: 'in', value: ['label-1'] },
       { key: 'campaign_id', operator: 'eq', value: 'campaign-1' },
+      { key: 'campaign_seen', operator: 'eq', value: 'campaign-1' },
       { key: 'assigned_agent_id', operator: 'eq', value: 'unknown-agent' },
       { key: 'team_id', operator: 'eq', value: 'unknown-team' },
       { key: 'connection_id', operator: 'eq', value: 'unknown-connection' },
@@ -400,6 +401,7 @@ describe('Inbox list controls', () => {
     expect(chips.textContent).toContain('Main line');
     expect(chips.textContent).toContain('matches all labels VIP');
     expect(chips.textContent).toContain('Intake');
+    expect(chips.textContent).toContain('Read campaign message · Intake');
     expect(chips.textContent).toContain('Waiting since is set');
     app.live.inboxSearchDraft = 'visitor';
     expect(renderInbox(app).querySelector('[data-act="live-inbox-search"][data-arg=""]')).not.toBeNull();

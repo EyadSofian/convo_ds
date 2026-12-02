@@ -9,7 +9,8 @@ export const INBOX_FILTER_KEYS = [
   'status', 'assignment_state', 'assigned_agent_id', 'team_id', 'channel',
   'connection_id', 'label_id', 'priority', 'unread', 'unreplied', 'created_at',
   'last_activity_at', 'waiting_since', 'customer_name', 'customer_phone',
-  'collaborator_id', 'participant_id', 'handoff_target_id', 'campaign_id', 'custom_field',
+  'collaborator_id', 'participant_id', 'handoff_target_id', 'campaign_id',
+  'campaign_seen', 'campaign_replied', 'campaign_seen_without_reply', 'custom_field',
 ] as const;
 
 export type InboxFilterKey = (typeof INBOX_FILTER_KEYS)[number];
@@ -48,6 +49,9 @@ export const INBOX_FILTER_CATALOGUE: readonly InboxFilterDefinition[] = [
   { key: 'participant_id', group: 'collaboration', valueType: 'membership_id', operators: ['eq', 'in'], compiler: 'participant', inbox: true, savedView: false, report: false },
   { key: 'handoff_target_id', group: 'collaboration', valueType: 'membership_id', operators: ['eq', 'in'], compiler: 'handoff_target', inbox: true, savedView: false, report: false },
   { key: 'campaign_id', group: 'conversation', valueType: 'campaign_id', operators: ['eq', 'in'], compiler: 'campaign_attribution', inbox: true, savedView: true, report: true },
+  { key: 'campaign_seen', group: 'conversation', valueType: 'campaign_id', operators: ['eq'], compiler: 'campaign_seen', inbox: true, savedView: false, report: false },
+  { key: 'campaign_replied', group: 'conversation', valueType: 'campaign_id', operators: ['eq'], compiler: 'campaign_replied', inbox: true, savedView: false, report: false },
+  { key: 'campaign_seen_without_reply', group: 'conversation', valueType: 'campaign_id', operators: ['eq'], compiler: 'campaign_seen_without_reply', inbox: true, savedView: false, report: false },
   { key: 'custom_field', group: 'custom_fields', valueType: 'custom_field', operators: ['eq', 'neq', 'contains', 'is_set', 'is_not_set'], compiler: 'typed_custom_field', inbox: true, savedView: true, report: false },
 ];
 
