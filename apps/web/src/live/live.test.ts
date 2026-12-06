@@ -975,8 +975,40 @@ describe('the Users screen', () => {
     await settle();
     expect(removed.querySelector('[data-membership="m-gone"]')).not.toBeNull();
     expect(text(removed)).toContain('invite the same email');
+    expect(removed.querySelector('[data-arg="member-restore:m-gone"]')).not.toBeNull();
     expect(removed.querySelector('[data-arg^="m-gone:"]')).toBeNull();
     expect(removed.querySelector('[data-arg="member-revoke:m-gone"]')).toBeNull();
+  });
+
+  it('confirms restored access and submits the existing role and scopes for server checks', async () => {
+    const scopes = [{ type: 'tenant', id: null }];
+    const api = signedInApi()
+      .on(`GET /tenants/${TENANT}/people`, { status: 200, body: { data: [person({ status: 'revoked', scopes })] } })
+      .on(`PATCH /tenants/${TENANT}/people/${MEMBERSHIP}`, { status: 200, body: { data: person({ scopes }) } });
+    const { app, root } = start(api, '#/people?tab=removed');
+    await settle();
+    click(root, `[data-arg="member-restore:${MEMBERSHIP}"]`);
+    expect(text(find(root, '.dialog'))).toContain('No new invitation acceptance is required');
+    expect(text(find(root, '.dialog'))).toContain('Agent');
+    app.dispatch('lang', 'ar');
+    expect(text(find(root, '.dialog'))).toContain('لا يحتاج إلى قبول دعوة جديدة');
+    app.dispatch('lang', 'en');
+    expect(api.calls.some((call) => call.method === 'PATCH')).toBe(false);
+    api.on(`GET /tenants/${TENANT}/people`, { status: 200, body: { data: [person({ scopes })] } });
+    click(root, '.dialog [data-act="live-member-restore"]');
+    await settle();
+    expect(api.calls.find((call) => call.method === 'PATCH')?.body).toEqual({ status: 'active', roleId: AGENT_ROLE, scopes });
+    expect(root.querySelector(`[data-membership="${MEMBERSHIP}"]`)).toBeNull();
+    expect(root.querySelector('.dialog')).toBeNull();
+    const count = api.calls.filter((call) => call.method === 'PATCH').length;
+    app.dispatch('live-member-restore', MEMBERSHIP);
+    app.dispatch('live-member-restore', 'missing');
+    await settle();
+    expect(api.calls.filter((call) => call.method === 'PATCH')).toHaveLength(count);
+    app.dispatch('dialog', `member-restore:${MEMBERSHIP}`);
+    expect(text(find(root, '.dialog'))).toContain('This item no longer exists');
+    app.dispatch('live-status', 'missing:active');
+    await settle();
   });
 
   it('does not offer suspend, reactivate or ownership for an unknown membership status', async () => {
@@ -1020,7 +1052,7 @@ describe('the Users screen', () => {
   it('says so when a dialog’s member, role or team has gone', async () => {
     const { app, root } = start(signedInApi());
     await settle();
-    for (const dialog of ['member-role:x', 'member-revoke:x', 'member-teams:x', 'role-rename:x', 'role-delete:x', 'role-assign:x', 'team-rename:x']) {
+    for (const dialog of ['member-role:x', 'member-revoke:x', 'member-restore:x', 'member-teams:x', 'role-rename:x', 'role-delete:x', 'role-assign:x', 'team-rename:x']) {
       app.dispatch('dialog', dialog);
       expect(text(find(root, '.dialog'))).toContain('This item no longer exists');
     }
