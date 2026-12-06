@@ -44,7 +44,7 @@ function invitationScreen(state: AppState): HTMLElement {
     t(state, 'قبول الدعوة', 'Accept invitation'),
     token,
     'live-accept-invitation',
-    t(state, 'اختر كلمة مرور لحسابك. إذا كان لديك حساب بالفعل، أدخل كلمة مروره الحالية.', 'Choose a password for your account. If you already have an account, enter its current password.'),
+    t(state, 'للحساب الجديد، اختر كلمة مرور. إذا سبق لك استخدام هذا البريد، حتى لو حُذفت عضويتك وأُرسلت دعوة جديدة، أدخل كلمة مرور حسابك الحالية.', 'For a new account, choose a password. If you have used this email before, even if your membership was removed and you were invited again, enter your current account password.'),
   );
 }
 
@@ -99,6 +99,11 @@ function credentialForm(state: AppState, title: string, token: string, action: s
         h('p', { class: 'field__hint' }, [t(state, 'استخدم 12 حرفًا على الأقل.', 'Use at least 12 characters.')]),
         button({ label: title, act: action, type: 'submit', variant: 'primary', busy, extraClass: 'auth-form__submit' }),
       ]),
+      action !== 'live-accept-invitation' ? null : h('div', { class: 'auth-card__intro' }, [
+        h('a', { href: '#/reset-password', target: '_blank', rel: 'noopener noreferrer', class: 'auth-link' }, [t(state, 'نسيت كلمة المرور؟ استعدها في تبويب جديد', 'Forgot password? Reset it in a new tab')]),
+        h('p', { class: 'field__hint' }, [t(state, 'بعد إعادة التعيين، ارجع إلى هذه الدعوة وأدخل كلمة المرور الجديدة في الحقلين. إذا قبلت الدعوة بالفعل، سجّل الدخول مباشرةً.', 'After resetting, return to this invitation and enter the new password in both fields. If you already accepted the invitation, sign in directly.')]),
+        h('a', { href: '#/inbox', class: 'auth-link' }, [t(state, 'الانتقال إلى تسجيل الدخول', 'Go to sign in')]),
+      ]),
     ]),
   ]);
 }
@@ -114,7 +119,9 @@ function passwordField(state: AppState, key: string, autocomplete: string, label
 function publicFailure(state: AppState, error: ApiError): HTMLElement {
   const invalid = error.details.some((detail) => detail.code === 'invalid_or_expired');
   const message = invalid
-    ? t(state, 'انتهت صلاحية الرابط أو استُخدم بالفعل. اطلب رابطًا جديدًا.', 'This link expired or was already used. Request a new one.')
+    ? state.route.screen === 'accept-invitation'
+      ? t(state, 'تعذّر قبول الدعوة. قد يكون الرابط منتهيًا أو مستبدلًا أو مستخدمًا، أو كلمة مرور الحساب الحالي غير صحيحة. إذا سبق لك استخدام هذا البريد، أدخل كلمة مروره الحالية أو استخدم استعادة كلمة المرور، ثم أعد المحاولة. اطلب دعوة جديدة إذا استمرت المشكلة.', 'Could not accept the invitation. The link may have expired, been replaced or used, or the existing account password may be incorrect. If you have used this email before, enter its current password or reset it, then try again. Request a new invitation if the problem continues.')
+      : t(state, 'انتهت صلاحية الرابط أو استُخدم بالفعل. اطلب رابطًا جديدًا.', 'This link expired or was already used. Request a new one.')
     : error.status === 429
       ? t(state, 'محاولات كثيرة. انتظر قليلًا ثم أعد المحاولة.', 'Too many attempts. Wait a moment, then try again.')
       : error.code === 'network'
