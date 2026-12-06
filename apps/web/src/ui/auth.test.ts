@@ -222,6 +222,24 @@ describe('public invitation and recovery flows', () => {
     expect(renderPublicAuth(state).querySelector('form')?.getAttribute('data-submit')).toBe('live-request-recovery');
   });
 
+  it('offers recovery for reinvited users without claiming their password error means an expired link', () => {
+    const state = gate();
+    state.route = { screen: 'accept-invitation', conversationId: null, params: { token } };
+    state.live.error = { code: 'invalid_input', message: 'Invalid invitation', requestId: 'req-invite', status: 400, details: [{ code: 'invalid_or_expired', message: 'Invalid', field: 'invitation' }] };
+    let page = renderPublicAuth(state);
+    expect(page.textContent).toContain('existing account password may be incorrect');
+    expect(page.textContent).toContain('membership was removed');
+    const recovery = page.querySelector('a[href="#/reset-password"]');
+    expect(recovery?.getAttribute('target')).toBe('_blank');
+    expect(recovery?.getAttribute('rel')).toContain('noopener');
+    expect(page.textContent).toContain('return to this invitation');
+    expect(page.querySelector('a[href="#/inbox"]')).not.toBeNull();
+    state.lang = 'ar';
+    page = renderPublicAuth(state);
+    expect(page.textContent).toContain('كلمة مرور الحساب الحالي غير صحيحة');
+    expect(page.textContent).toContain('ارجع إلى هذه الدعوة');
+  });
+
   it('renders request, token and errors', () => {
     const state = gate('ar');
     state.route = { screen: 'reset-password', conversationId: null, params: {} };
