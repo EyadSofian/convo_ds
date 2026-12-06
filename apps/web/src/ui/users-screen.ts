@@ -70,7 +70,7 @@ function usersPanel(state: AppState, live: LiveState, removed: boolean): HTMLEle
     h('div', { class: 'admin-toolbar' }, [
       searchBox(state.userSearch, 'user-search', t(state, 'ابحث بالاسم أو البريد أو الدور أو الفريق', 'Search name, email, role or team'), t(state, 'بحث في المستخدمين', 'Search users')),
     ]),
-    removed ? notice('info', 'userPlus', t(state, 'يمكنك إضافة المستخدم مرة أخرى من «دعوة مستخدم» بنفس بريده وتحديد صلاحياته الجديدة.', 'To add a removed user again, invite the same email and choose their new access.')) : null,
+    removed ? notice('info', 'userPlus', t(state, 'استعد المستخدم بصلاحياته السابقة ليتمكن من الدخول بكلمة مروره الحالية، أو ادعُ نفس البريد لتحديد صلاحيات جديدة.', 'Restore a user with their previous access so they can sign in with their current password, or invite the same email to choose new access.')) : null,
     resourceView(state, live.people, {
       icon: 'users',
       title: t(state, 'لا يوجد مستخدمون', 'No users yet'),
@@ -114,7 +114,7 @@ export function usersTable(state: AppState, live: LiveState, rows: readonly Pers
  * on, and revoking asks for confirmation first.
  */
 export function memberMenu(state: AppState, live: LiveState, person: Person): HTMLElement | null {
-  if (person.status === 'revoked') return null;
+  if (person.status === 'revoked') return button({ label: t(state, 'استعادة المستخدم', 'Restore user'), act: 'dialog', arg: `member-restore:${person.membership_id}`, small: true, disabled: live.busy !== null });
   const self = person.email === openSession(live).email;
   const id = person.membership_id;
   const busy = live.busy !== null && live.busy.endsWith(id);

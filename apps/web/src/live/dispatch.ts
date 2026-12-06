@@ -1651,6 +1651,11 @@ export const LIVE_ACTIONS: Readonly<Record<string, LiveHandler>> = {
   },
 
   'live-member-revoke': async (context, arg) => closeDialogAfter(context, await changeStatus(context, arg, 'revoked')),
+  'live-member-restore': async (context, arg) => {
+    const person = rowsOf(context.live.people).find((entry) => entry.membership_id === arg && entry.status === 'revoked');
+    if (person === undefined) return false;
+    return closeDialogAfter(context, await changeStatus(context, arg, 'active'));
+  },
 
   'live-member-team': async (context, arg) => {
     const [teamId = '', membershipId = '', change = ''] = arg.split(':');

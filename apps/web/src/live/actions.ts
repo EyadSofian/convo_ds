@@ -6,7 +6,7 @@ import type { AppState } from '../state.js';
 import type { LiveState } from './store.js';
 import { pushToast } from '../state.js';
 import { ERROR_CODES, phrase } from '../ui/copy.js';
-import { currentTenantId, fromResult, LOADING, reloading } from './store.js';
+import { currentTenantId, fromResult, LOADING, reloading, rowsOf } from './store.js';
 import { disableBrowserPush } from './notification-actions.js';
 import { hasPermission } from './ability.js';
 import { loadQuickReplies } from './quick-reply-actions.js';
@@ -630,10 +630,16 @@ export function changeStatus(
   membershipId: string,
   status: string,
 ): Promise<boolean> {
+  const person = rowsOf(context.live.people).find((entry) => entry.membership_id === membershipId);
+  // Restoring access must re-check the existing role and scopes against the
+  // manager's delegation ceiling, just as assigning that access would.
+  const body = status === 'active' && person?.status === 'revoked'
+    ? { status, roleId: person.role.id, scopes: person.scopes }
+    : { status };
   return mutate(
     context,
     `status:${membershipId}`,
-    (tenantId) => context.live.api.updateMembership(tenantId, membershipId, { status }),
+    (tenantId) => context.live.api.updateMembership(tenantId, membershipId, body),
     (person) => {
       if (person.status === 'revoked') return t(context.state, 'تم حذف المستخدم من مساحة العمل', 'User removed from workspace');
       const word = MEMBER_STATUS_WORDS[person.status];

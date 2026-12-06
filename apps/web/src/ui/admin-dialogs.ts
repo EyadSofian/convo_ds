@@ -4,7 +4,7 @@ import { icon } from '../icons.js';
 import { roleNameField, teamNameField } from '../live/dispatch.js';
 import { rowsOf } from '../live/store.js';
 import type { AppState } from '../state.js';
-import { matches, teamsOf } from './admin-parts.js';
+import { matches, scopeSummary, teamsOf } from './admin-parts.js';
 import { t } from './copy.js';
 import { button, dialogShell, field, inlineError, notice, selectControl, textInput } from './parts.js';
 
@@ -27,6 +27,7 @@ export function renderAdminDialog(state: AppState, kind: string, arg: string): H
   if (kind === 'member-name') return memberName(state, arg);
   if (kind === 'member-role') return memberRole(state, arg);
   if (kind === 'member-revoke') return memberRevoke(state, arg);
+  if (kind === 'member-restore') return memberRestore(state, arg);
   if (kind === 'member-teams') return memberTeams(state, arg);
   if (kind === 'role-create') return roleCreate(state);
   if (kind === 'role-rename') return roleRename(state, arg);
@@ -98,6 +99,19 @@ function memberRole(state: AppState, membershipId: string): HTMLElement {
       busy: live.busy === `role:${membershipId}`,
     }),
   ]);
+}
+
+function memberRestore(state: AppState, membershipId: string): HTMLElement {
+  const person = rowsOf(state.live.people).find((entry) => entry.membership_id === membershipId && entry.status === 'revoked');
+  const title = t(state, 'استعادة المستخدم', 'Restore user');
+  if (person === undefined) return gone(state, title);
+  return dialogShell(state, title, [
+    h('p', { class: 'dialog__lead' }, [person.email]),
+    h('p', {}, [t(state, 'الدور: ', 'Role: '), person.role.name]),
+    scopeSummary(state, person.scopes),
+    notice('warning', 'shield', t(state, 'سيستعيد الوصول السابق فورًا ويستخدم كلمة مروره الحالية. لا يحتاج إلى قبول دعوة جديدة. راجع الدور والنطاق قبل التأكيد.', 'Their previous access will be restored immediately using their current password. No new invitation acceptance is required. Review the role and scope before confirming.')),
+    inlineError(state, state.live.error),
+  ], [cancel(state), button({ label: title, act: 'live-member-restore', arg: membershipId, variant: 'primary', busy: state.live.busy === `status:${membershipId}` })]);
 }
 
 function memberRevoke(state: AppState, membershipId: string): HTMLElement {
