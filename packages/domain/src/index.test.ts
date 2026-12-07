@@ -125,6 +125,7 @@ describe('@convo/domain public surface', () => {
       "isPermissionKey",
       "isPublicHttpsTemplateMediaUrl",
       "isRealtimeEventType",
+      "isRoleDelegable",
       "maskIdentity",
       "mayAutoRetry",
       "measureText",

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GrantMap, ScopeRequest } from './delegation.js';
 import { canAssignRole, canAuthorRole, canGrantScopes } from './delegation.js';
-import { NON_DELEGABLE_PERMISSIONS } from './permissions.js';
+import { isDelegable, isRoleDelegable, NON_DELEGABLE_PERMISSIONS } from './permissions.js';
 import { BUILTIN_ROLES } from './roles.js';
 
 const OWNER = BUILTIN_ROLES.owner.grants;
@@ -77,12 +77,21 @@ describe('assigning an existing role', () => {
 });
 
 describe('authoring a custom role', () => {
-  it('refuses every non-delegable key, even to an Owner', () => {
-    for (const key of NON_DELEGABLE_PERMISSIONS) {
+  it('refuses non-delegable role keys, even to an Owner', () => {
+    for (const key of NON_DELEGABLE_PERMISSIONS.filter((key) => !isRoleDelegable(key))) {
       const result = canAuthorRole(OWNER, { [key]: 'tenant' });
       expect(result.allowed, key).toBe(false);
       if (result.allowed) throw new Error('unreachable');
       expect(result.refusals).toEqual([{ permission: key, reason: 'not_delegable' }]);
+    }
+  });
+
+  it('allows held campaign controls on human roles while keeping them off service credentials', () => {
+    for (const key of ['campaign.approve', 'campaign.launch', 'campaign.control'] as const) {
+      expect(isDelegable(key)).toBe(false);
+      expect(canAuthorRole(OWNER, { [key]: 'tenant' })).toEqual({ allowed: true });
+      expect(canAuthorRole(AGENT, { [key]: 'own' })).toEqual({ allowed: false, refusals: [{ permission: key, reason: 'not_held' }] });
+      expect(canAuthorRole({ [key]: 'scoped' }, { [key]: 'tenant' })).toEqual({ allowed: false, refusals: [{ permission: key, reason: 'wider_scope' }] });
     }
   });
 

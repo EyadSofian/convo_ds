@@ -11,16 +11,16 @@
  *   non-delegable, and if that blocked assignment then an Admin could never
  *   invite another Admin, which is not what the matrix says.
  *
- * - **Authoring a custom role**. The rule is subset **and** delegable
- *   (IAM-14, IAM-19). A key marked non-delegable is one that grants, spends, or
- *   reaches a credential; those may exist in a built-in role the product
- *   defines, but nobody may mint a new role carrying them.
+ * - **Authoring a custom role**. The rule is subset and role-delegable.
+ *   Human roles can carry campaign approval, launch and control. These still
+ *   cannot be delegated to service credentials. Credential and administrative
+ *   keys remain unavailable to custom roles.
  *
  * Both are pure. Neither knows a role's display name.
  */
 
 import type { PermissionKey } from './permissions.js';
-import { isDelegable } from './permissions.js';
+import { isRoleDelegable } from './permissions.js';
 import type { ScopeLevel } from './roles.js';
 import { scopeCovers } from './roles.js';
 
@@ -73,7 +73,7 @@ function check(actor: GrantMap, target: GrantMap, requireDelegable: boolean): De
   // adding a guard the type system has already made unreachable.
   const entries = Object.entries(target) as (readonly [PermissionKey, ScopeLevel])[];
   for (const [key, wanted] of entries) {
-    if (requireDelegable && !isDelegable(key)) {
+    if (requireDelegable && !isRoleDelegable(key)) {
       refusals.push({ permission: key, reason: 'not_delegable' });
       continue;
     }

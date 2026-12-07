@@ -51,6 +51,7 @@ export type {
 
 export {
   isDelegable,
+  isRoleDelegable,
   isPermissionKey,
   NON_DELEGABLE_PERMISSIONS,
   PERMISSION_KEYS,

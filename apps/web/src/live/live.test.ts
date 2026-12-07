@@ -1355,6 +1355,27 @@ describe('the Roles screen', () => {
 /* ------------------------------------------------------------ role detail -- */
 
 describe('a role in detail', () => {
+  it('unlocks human campaign controls without enabling them until the owner chooses', async () => {
+    const keys = ['campaign.approve', 'campaign.launch', 'campaign.control'];
+    const api = rolesApi()
+      .on('GET /me/memberships', { status: 200, body: { data: [{ id: 'own-membership', tenant: { id: TENANT, name: 'Digital School', slug: 'digital-school' }, role: { id: 'owner-role', key: 'owner', name: 'Owner' }, permissions: [...OWNER_PERMISSIONS, ...keys] }] } })
+      .on(`GET /tenants/${TENANT}/permissions`, { status: 200, body: { data: keys.map((key) => ({ key, description: key, delegable: false, role_delegable: true })) } })
+      .on(`PATCH /tenants/${TENANT}/roles/${CUSTOM_ROLE}`, { status: 200, body: { data: customRole() } });
+    const { root } = start(api, `#/roles?role=${CUSTOM_ROLE}`);
+    await settle();
+    for (const key of keys) {
+      const checkbox = find(root, `[data-permission="${key}"] input`) as HTMLInputElement;
+      expect(checkbox.disabled).toBe(false);
+      expect(checkbox.checked).toBe(false);
+    }
+    expect(text(root)).not.toContain('Not delegable');
+    check(root, '[data-permission="campaign.launch"] input');
+    choose(root, '[data-permission="campaign.launch"] select', 'scoped');
+    click(root, '[data-act="live-save-role"]');
+    await settle();
+    expect(api.calls.find((call) => call.method === 'PATCH')?.body).toMatchObject({ grants: expect.arrayContaining([{ permission: 'campaign.launch', scope: 'scoped' }]) });
+  });
+
   it('shows the header, a compact summary and the permission modules', async () => {
     const { root } = start(rolesApi(), `#/roles?role=${CUSTOM_ROLE}`);
     await settle();
