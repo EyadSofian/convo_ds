@@ -202,15 +202,15 @@ export function draftIsDirty(state: AppState, role: Role): boolean {
  * Why a permission cannot be changed on this role, or `null` when it can.
  *
  * Mirrors the server's own refusals so the screen never pretends a checkbox
- * worked: a built-in role is immutable, a non-delegable key can never be put
- * on a custom role, and a key the operator does not hold cannot be granted by
+ * worked: a built-in role is immutable, a key not delegable to human roles
+ * cannot be put on a custom role, and a key the operator does not hold cannot be granted by
  * them. Scope ceilings are left to the server, which knows the operator's
  * scopes; its refusal is shown beside the save bar.
  */
 function lockReason(state: AppState, role: Role, permission: Permission): string | null {
   if (role.is_builtin) return t(state, 'دور مدمج', 'Built-in role');
   if (!hasPermission(state.live, 'role.manage')) return t(state, 'لا تملك إدارة الأدوار', 'You cannot manage roles');
-  if (!permission.delegable) return t(state, 'غير قابلة للتفويض', 'Not delegable');
+  if (!(permission.role_delegable ?? permission.delegable)) return t(state, 'غير قابلة للتفويض', 'Not delegable');
   if (!hasPermission(state.live, permission.key)) return t(state, 'لا تملكها', 'You don’t hold it');
   return null;
 }

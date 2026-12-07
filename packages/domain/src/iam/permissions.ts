@@ -71,8 +71,8 @@ export function isPermissionKey(value: string): value is PermissionKey {
 
 /**
  * Keys that may never be delegated to a service principal, an API key or a
- * custom role built by a non-Owner (IAM-14, IAM-19). Mirrors `delegable = false`
- * in `0003_permission_catalogue.sql`.
+ * custom role unless explicitly allowed by isRoleDelegable. Mirrors
+ * `delegable = false` in `0003_permission_catalogue.sql` for credentials.
  *
  * The rule behind the list: anything that can approve spend, move money-adjacent
  * state, change who can do what, or reach a provider credential is not
@@ -100,4 +100,9 @@ const NON_DELEGABLE_SET: ReadonlySet<string> = new Set<string>(NON_DELEGABLE_PER
 
 export function isDelegable(key: PermissionKey): boolean {
   return !NON_DELEGABLE_SET.has(key);
+}
+
+/** Human roles may carry campaign controls; service credentials still may not. */
+export function isRoleDelegable(key: PermissionKey): boolean {
+  return isDelegable(key) || key === 'campaign.approve' || key === 'campaign.launch' || key === 'campaign.control';
 }

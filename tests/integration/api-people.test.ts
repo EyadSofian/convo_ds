@@ -417,6 +417,23 @@ describe('custom roles and the delegation ceiling', () => {
     expect(role.grants).toHaveLength(3);
   });
 
+  it('exposes campaign role delegation and lets an owner select and remove campaign controls', async () => {
+    const catalogue = await send(api, owner, 'GET', '/permissions');
+    expect(catalogue.statusCode).toBe(200);
+    const permissions = (catalogue.json() as { data: { key: string; delegable: boolean; role_delegable: boolean }[] }).data;
+    const keys = ['campaign.approve', 'campaign.launch', 'campaign.control'];
+    for (const key of keys) expect(permissions.find((permission) => permission.key === key)).toMatchObject({ delegable: false, role_delegable: true });
+    expect(permissions.find((permission) => permission.key === 'credential.rotate')).toMatchObject({ delegable: false, role_delegable: false });
+    const grants = keys.map((permission) => ({ permission, scope: 'scoped' }));
+    const created = await send(api, owner, 'POST', '/roles', { name: 'Operation campaign controls', grants });
+    expect(created.statusCode).toBe(201);
+    const role = (created.json() as { data: { id: string; grants: unknown[] } }).data;
+    expect(role.grants).toHaveLength(3);
+    const removed = await send(api, owner, 'PATCH', `/roles/${role.id}`, { name: 'Operation campaign controls', grants: [] });
+    expect(removed.statusCode).toBe(200);
+    expect(removed.json()).toMatchObject({ data: { grants: [] } });
+  });
+
   /**
    * The escalation this rule exists to stop. An Owner holds `credential.rotate`
    * — the subset rule alone would allow it — but no authored role may carry a

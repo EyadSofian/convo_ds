@@ -1,12 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { ScopeLevel } from '@convo/domain';
+import { isRoleDelegable, type PermissionKey, type ScopeLevel } from '@convo/domain';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { AuthorizationService } from './authorization.service.js';
 
 export interface PermissionDescriptor {
-  readonly key: string;
+  readonly key: PermissionKey;
   readonly description: string;
   readonly delegable: boolean;
+  readonly role_delegable?: boolean;
 }
 
 export interface RoleSummary {
@@ -68,7 +69,7 @@ export class PermissionService {
       const permissions = await sql.query<PermissionDescriptor>(
         'SELECT key, description, delegable FROM permissions ORDER BY key',
       );
-      return permissions.rows;
+      return permissions.rows.map((permission) => ({ ...permission, role_delegable: isRoleDelegable(permission.key) }));
     });
   }
 

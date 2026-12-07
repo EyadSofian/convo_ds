@@ -114,6 +114,8 @@ export interface Permission {
   readonly key: string;
   readonly description: string;
   readonly delegable: boolean;
+  /** Whether a manager who holds this permission can grant it to a human role. */
+  readonly role_delegable?: boolean;
 }
 
 export interface CrmSender {
