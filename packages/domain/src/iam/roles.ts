@@ -214,12 +214,11 @@ export const BUILTIN_ROLES: Readonly<Record<BuiltinRoleKey, BuiltinRole>> = Obje
     key: 'operations',
     name: 'Operations',
     grants: {
-      // Sees every inbox, works only its own. Every read below is `tenant` so an
-      // operations lead can follow what happens on another inbox; every write is
-      // `scoped`, so the same person can reply, claim, assign, close and send a
-      // campaign only on the inboxes granted to their membership. Another
-      // inbox is view-only: the server refuses the act, and the conversation's
-      // `capabilities` tell the browser to draw it read-only.
+      // Sees every inbox and runs campaigns for the whole company. Every read
+      // below is `tenant` so an operations lead can follow what happens on
+      // another inbox; conversation and contact acts are `scoped`, so the same
+      // person can reply, claim, assign and close only on the inboxes granted
+      // to their membership, and another inbox's conversations are view-only.
       'conversation.read': 'tenant',
       'conversation.unassigned.preview': 'tenant',
       'conversation.reply': 'scoped',
@@ -234,13 +233,13 @@ export const BUILTIN_ROLES: Readonly<Record<BuiltinRoleKey, BuiltinRole>> = Obje
       'consent.record': 'scoped',
       'suppression.write': 'scoped',
       'campaign.read': 'tenant',
-      'campaign.draft': 'scoped',
-      // Unlike Campaign Manager, Operations sends its own campaigns end to end,
-      // so it approves too — still bound to the revision, and still only for a
-      // campaign whose sending inbox is in this membership's scope.
-      'campaign.approve': 'scoped',
-      'campaign.launch': 'scoped',
-      'campaign.control': 'scoped',
+      // Operations sends campaigns end to end from any inbox (migration 0072):
+      // it drafts, approves — still bound to the revision — launches, pauses,
+      // resumes and cancels every campaign in the company.
+      'campaign.draft': 'tenant',
+      'campaign.approve': 'tenant',
+      'campaign.launch': 'tenant',
+      'campaign.control': 'tenant',
       'report.read': 'tenant',
       'catalog.read': 'tenant',
     },

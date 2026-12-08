@@ -192,15 +192,24 @@ describe('operations — watch every inbox, work your own', () => {
     }
   });
 
-  it('refuses every act on another inbox, and allows it on its own, whoever holds the conversation', () => {
+  it('refuses every conversation act on another inbox, and allows it on its own, whoever holds the conversation', () => {
     const acts = ['conversation.reply', 'conversation.note', 'conversation.claim', 'conversation.assign',
-      'conversation.handoff.request', 'conversation.close', 'contact.edit', 'campaign.draft',
-      'campaign.approve', 'campaign.launch', 'campaign.control'] as const;
+      'conversation.handoff.request', 'conversation.close', 'contact.edit'] as const;
     for (const key of acts) {
       expect(authorize(operations, key, { inboxId: OTHER_INBOX, assigneeMembershipId: SOMEONE_ELSE }), key)
         .toEqual({ allowed: false, reason: 'out_of_scope' });
       expect(authorize(operations, key, { inboxId: INBOX, assigneeMembershipId: SOMEONE_ELSE }), key)
         .toEqual({ allowed: true, scope: 'scoped' });
+    }
+  });
+
+  it('drafts, approves, launches and controls a campaign on any inbox, even with no inbox scope', () => {
+    const unscoped = asRole('operations', { scopes: [] });
+    for (const key of ['campaign.draft', 'campaign.approve', 'campaign.launch', 'campaign.control'] as const) {
+      for (const principal of [operations, unscoped]) {
+        expect(authorize(principal, key, { inboxId: OTHER_INBOX }), key).toEqual({ allowed: true, scope: 'tenant' });
+        expect(authorize(principal, key, { inboxId: INBOX }), key).toEqual({ allowed: true, scope: 'tenant' });
+      }
     }
   });
 });

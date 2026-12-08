@@ -153,9 +153,9 @@ Estimated, reserved, committed and reconciled usage are four distinct quantities
 | Merge / export contacts | Tenant | Tenant | Extra grant | No | Extra grant | No | No | No |
 | View consent / suppression | Tenant | Tenant | Scoped | Own conversation's contact | Scoped | Aggregates only | No | Tenant |
 | Record opt-out | Tenant | Tenant | Scoped | Own conversation's contact | Scoped | No | No | Scoped |
-| Draft / validate campaign | Tenant | Tenant | No | No | Scoped | No | No | Scoped (sending inbox) |
-| Approve campaign | Tenant (policy) | Tenant (policy) | No | No | No by default | No | No | Scoped (sending inbox) |
-| Launch / pause / cancel campaign | Tenant | Tenant | No | No | Scoped, approval required | No | No | Scoped (sending inbox), approval required |
+| Draft / validate campaign | Tenant | Tenant | No | No | Scoped | No | No | Tenant |
+| Approve campaign | Tenant (policy) | Tenant (policy) | No | No | No by default | No | No | Tenant |
+| Launch / pause / cancel campaign | Tenant | Tenant | No | No | Scoped, approval required | No | No | Tenant, approval required |
 | Read campaign recipient details | Tenant | Tenant | No | No | Scoped | No | No | Tenant |
 | Reports | Tenant | Tenant | Scoped | Own workload | Campaign aggregates in scope | Tenant aggregates | Integration health | Tenant |
 | Manage channels / secrets | Tenant | Tenant | No | No | No | No | Delegated integration creds only | No |
@@ -165,7 +165,7 @@ Estimated, reserved, committed and reconciled usage are four distinct quantities
 | Security audit / retention settings | Tenant | Tenant except destructive ownership | No | No | No | No | Own integration diagnostics | No |
 | Transfer ownership / delete company | Owner + fresh MFA | No | No | No | No | No | No | No |
 
-**Operations** reads every inbox at `Tenant` and acts only on the inboxes granted to its membership: replying, claiming, assigning, closing, recording an opt-out and sending a campaign are `Scoped`, so another inbox is view-only. A campaign's scope is its sending inbox, checked on every draft, approval, launch and control.
+**Operations** reads every inbox at `Tenant` and runs every campaign in the company: drafting, approving, launching, pausing, resuming and cancelling a campaign are `Tenant`, from any sending inbox, and campaign reports are `Tenant`. Conversation and contact acts — replying, claiming, assigning, closing, recording an opt-out — stay `Scoped` to the inboxes granted to its membership, so another inbox's conversations are view-only.
 
 **Platform Super Admin** is outside this table. It manages installations, tenant lifecycle, placement, quotas and health through `/platform`. No membership, no chat read, no campaign send by default.
 

@@ -30,7 +30,7 @@ const ROLE_MIGRATION = readFileSync(
  * Reading only 0007 would let a later migration add a grant this module has
  * never heard of, which is exactly the drift these tests exist to catch.
  */
-const GRANT_MIGRATIONS = ['0007_role_matrix.sql', '0018_work_routing.sql', '0019_metadata_catalogue.sql', '0028_automation_foundation.sql', '0064_operations_role.sql'].map((name) =>
+const GRANT_MIGRATIONS = ['0007_role_matrix.sql', '0018_work_routing.sql', '0019_metadata_catalogue.sql', '0028_automation_foundation.sql', '0064_operations_role.sql', '0072_operations_campaign_tenant.sql'].map((name) =>
   readFileSync(fileURLToPath(new URL(`../../../database/migrations/${name}`, import.meta.url)), 'utf8'),
 );
 
@@ -78,18 +78,33 @@ describe('migration 0007 seeds exactly this matrix', () => {
   });
 
   it('seeds the same grants at the same scope levels', () => {
-    const seeded = GRANT_MIGRATIONS.flatMap((migration) =>
-      [...statementsOf(migration, 'INSERT INTO builtin_role_grants')].flatMap((block) =>
-        [...block.matchAll(/^\s*\('([a-z_]+)',\s+'([a-z_.]+)', '([a-z]+)'\)/gm)].map(
-          (m) => `${m[1] as string}|${m[2] as string}|${m[3] as string}`,
-        ),
-      ),
-    );
+    // Replayed in order: a later migration may delete a grant and seed it again
+    // at a new level (0072 moved Operations' campaign acts to `tenant`).
+    const seeded = new Map<string, string>();
+    const duplicates: string[] = [];
+    for (const migration of GRANT_MIGRATIONS) {
+      const statements = [
+        ...[...statementsOf(migration, 'DELETE FROM builtin_role_grants')].map((block) => ({ block, kind: 'delete' as const })),
+        ...[...statementsOf(migration, 'INSERT INTO builtin_role_grants')].map((block) => ({ block, kind: 'insert' as const })),
+      ].sort((a, b) => migration.indexOf(a.block) - migration.indexOf(b.block));
+      for (const { block, kind } of statements) {
+        if (kind === 'delete') {
+          const role = /role_key = '([a-z_]+)'/.exec(block)?.[1];
+          for (const m of block.matchAll(/'([a-z_]+\.[a-z_.]+)'/g)) seeded.delete(`${role as string}|${m[1] as string}`);
+          continue;
+        }
+        for (const m of block.matchAll(/^\s*\('([a-z_]+)',\s+'([a-z_.]+)', '([a-z]+)'\)/gm)) {
+          const grant = `${m[1] as string}|${m[2] as string}`;
+          if (seeded.has(grant)) duplicates.push(grant);
+          seeded.set(grant, m[3] as string);
+        }
+      }
+    }
     const expected = BUILTIN_ROLE_KEYS.flatMap((role) =>
       grantsOf(role).map(([key, scope]) => `${role}|${key}|${scope}`),
     );
-    expect([...seeded].sort()).toEqual([...expected].sort());
-    expect(seeded).toHaveLength(expected.length);
+    expect(duplicates).toEqual([]);
+    expect([...seeded].map(([grant, scope]) => `${grant}|${scope}`).sort()).toEqual([...expected].sort());
   });
 
   it('never stores a denial as a row', () => {
@@ -244,15 +259,15 @@ describe('the eight built-in roles', () => {
     ],
     [
       'campaign.draft',
-      { owner: 'tenant', admin: 'tenant', supervisor: 'none', agent: 'none', campaign_manager: 'scoped', analyst: 'none', integration_developer: 'none', operations: 'scoped' },
+      { owner: 'tenant', admin: 'tenant', supervisor: 'none', agent: 'none', campaign_manager: 'scoped', analyst: 'none', integration_developer: 'none', operations: 'tenant' },
     ],
     [
       'campaign.approve',
-      { owner: 'tenant', admin: 'tenant', supervisor: 'none', agent: 'none', campaign_manager: 'none', analyst: 'none', integration_developer: 'none', operations: 'scoped' },
+      { owner: 'tenant', admin: 'tenant', supervisor: 'none', agent: 'none', campaign_manager: 'none', analyst: 'none', integration_developer: 'none', operations: 'tenant' },
     ],
     [
       'campaign.launch',
-      { owner: 'tenant', admin: 'tenant', supervisor: 'none', agent: 'none', campaign_manager: 'scoped', analyst: 'none', integration_developer: 'none', operations: 'scoped' },
+      { owner: 'tenant', admin: 'tenant', supervisor: 'none', agent: 'none', campaign_manager: 'scoped', analyst: 'none', integration_developer: 'none', operations: 'tenant' },
     ],
     [
       'campaign.read',
@@ -309,20 +324,22 @@ describe('the eight built-in roles', () => {
     expect(scopeFor('campaign_manager', 'campaign.launch')).toBe('scoped');
   });
 
-  it('lets Operations read every inbox and act only on its own', () => {
+  it('lets Operations read every inbox, run every campaign and work only its own conversations', () => {
     const operations = BUILTIN_ROLES.operations.grants;
     // Reads reach the whole company, so another inbox can be watched.
     for (const key of ['conversation.read', 'conversation.unassigned.preview', 'contact.read', 'consent.read', 'campaign.read', 'report.read'] as const) {
       expect(operations[key], key).toBe('tenant');
     }
-    // Every act is held to the inboxes on the membership's scope.
+    // It sends, approves, launches and controls any campaign in the company.
+    for (const key of ['campaign.draft', 'campaign.approve', 'campaign.launch', 'campaign.control'] as const) {
+      expect(operations[key], key).toBe('tenant');
+    }
+    // Every other act is held to the inboxes on the membership's scope.
     for (const [key, scope] of grantsOf('operations')) {
-      if (key.endsWith('.read') || key.endsWith('.preview')) continue;
+      if (key.endsWith('.read') || key.endsWith('.preview') || key.startsWith('campaign.')) continue;
       expect(scope, key).toBe('scoped');
     }
-    // It sends campaigns end to end, but never manages channels or people.
-    expect(scopeFor('operations', 'campaign.approve')).toBe('scoped');
-    expect(scopeFor('operations', 'campaign.launch')).toBe('scoped');
+    // It never manages channels or people.
     expect(scopeFor('operations', 'channel.manage')).toBe('none');
     expect(scopeFor('operations', 'member.manage')).toBe('none');
     expect(scopeFor('operations', 'contact.export')).toBe('none');

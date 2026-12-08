@@ -177,7 +177,7 @@ describe('campaign API', () => {
   beforeAll(async () => { api = await setup(); }, 120_000);
   afterAll(async () => { if (api !== undefined) await api.app.close(); });
 
-  it('lets Operations send only from its own inbox and only watch campaigns on the others', async () => {
+  it('lets Operations create, send, launch and control campaigns from any inbox', async () => {
     const ownInbox = await withTenant(api.pool, api.tenantId, async (sql) => (await sql.query<{ id: string }>(
       `INSERT INTO channel_connections
          (tenant_id,kind,external_asset_id,display_name,status,asset_verified_at,credential_verified_at,
@@ -190,47 +190,65 @@ describe('campaign API', () => {
     const { id, version } = (elsewhere.json() as { data: { id: string; version: number } }).data;
     const operations = await member(api, 'operations@campaign.test', 'operations', [ownInbox]);
 
-    // A channel administrator is offered every inbox; Operations only its own,
-    // and never the fields only a channel administrator needs.
-    const everyInbox = await send(api, 'GET', '/campaigns/senders');
-    expect(everyInbox.statusCode, everyInbox.body).toBe(200);
-    expect((everyInbox.json() as { data: { id: string }[] }).data.map((row) => row.id).sort()).toEqual([api.connectionId, ownInbox].sort());
+    // Operations is offered every inbox to send from, like a channel
+    // administrator, but never the fields only a channel administrator needs.
     const senders = await send(operations, 'GET', '/campaigns/senders');
     expect(senders.statusCode, senders.body).toBe(200);
-    expect((senders.json() as { data: Record<string, unknown>[] }).data).toEqual([expect.objectContaining({
-      id: ownInbox, provider_app_id: null, credential_fingerprint: null, origins: [], outbound_url: null,
-    })]);
+    const offered = (senders.json() as { data: Record<string, unknown>[] }).data;
+    expect(offered.map((row) => row.id).sort()).toEqual([api.connectionId, ownInbox].sort());
+    for (const row of offered) {
+      expect(row).toMatchObject({ provider_app_id: null, credential_fingerprint: null, origins: [], outbound_url: null });
+    }
 
-    // Another inbox's campaign is visible…
+    // The wizard's template step reads the approved templates without the
+    // automation keys; a role with neither key is still refused.
+    const templates = await send(operations, 'GET', '/whatsapp-templates');
+    expect(templates.statusCode, templates.body).toBe(200);
+    const analyst = await member(api, 'analyst@campaign.test', 'analyst', []);
+    const analystTemplates = await send(analyst, 'GET', '/whatsapp-templates');
+    expect(analystTemplates.statusCode, analystTemplates.body).toBe(403);
+
+    // A campaign someone else drafted on another inbox is listed and readable…
     const listed = await send(operations, 'GET', '/campaigns');
     expect(listed.statusCode, listed.body).toBe(200);
     expect((listed.json() as { data: { id: string }[] }).data.map((row) => row.id)).toContain(id);
-    // …and every act on it, or from that inbox, is refused.
-    const refused = [
-      await send(operations, 'POST', '/campaigns', draft(api), 'operations-create-elsewhere'),
-      await send(operations, 'POST', '/campaigns/audience-preview', { connectionId: api.connectionId, audienceFilter: {} }),
-      await send(operations, 'PATCH', `/campaigns/${id}`, { ...draft(api, { connectionId: ownInbox }), expectedVersion: version }, 'operations-move'),
-      await send(operations, 'POST', `/campaigns/${id}/test-send`, { testRecipientId: randomUUID(), expectedVersion: version }, 'operations-test'),
-      await send(operations, 'POST', `/campaigns/${id}/validate`),
-      await send(operations, 'POST', `/campaigns/${id}/approve`),
-      await send(operations, 'POST', `/campaigns/${id}/launch`, { mode: 'now' }, 'operations-launch'),
-      await send(operations, 'POST', `/campaigns/${id}/control`, { action: 'cancel' }),
-      await send(operations, 'POST', `/campaigns/${id}/retry`, {}, 'operations-retry'),
-      await send(operations, 'POST', `/campaigns/${id}/clone`, { name: 'Copied elsewhere' }, 'operations-clone'),
-    ];
-    for (const response of refused) {
-      expect(response.statusCode, response.body).toBe(403);
-      expect(response.json()).toMatchObject({ error: { code: 'permission_denied' } });
+    for (const path of ['/reports/campaigns', `/campaigns/${id}/recipients`]) {
+      const analysed = await send(operations, 'GET', path);
+      expect(analysed.statusCode, `${path} ${analysed.body}`).toBe(200);
     }
 
-    // Its own inbox is its to work, end to end.
-    const own = await send(operations, 'POST', '/campaigns', draft(api, { name: 'Own inbox broadcast', connectionId: ownInbox }), 'operations-own');
-    expect(own.statusCode, own.body).toBe(201);
-    const validated = await send(operations, 'POST', `/campaigns/${dataOf(own).id}/validate`);
+    // …and Operations can work it end to end: edit, validate and approve.
+    const preview = await send(operations, 'POST', '/campaigns/audience-preview', { connectionId: api.connectionId, audienceFilter: {} });
+    expect(preview.statusCode, preview.body).toBe(200);
+    const edited = await send(operations, 'PATCH', `/campaigns/${id}`, { ...draft(api, { name: 'Edited by Operations' }), expectedVersion: version }, 'operations-edit');
+    expect(edited.statusCode, edited.body).toBe(200);
+    const validated = await send(operations, 'POST', `/campaigns/${id}/validate`);
     expect(validated.statusCode, validated.body).toBe(201);
-    const approved = await send(operations, 'POST', `/campaigns/${dataOf(own).id}/approve`);
+    const approved = await send(operations, 'POST', `/campaigns/${id}/approve`);
     expect(approved.statusCode, approved.body).toBe(201);
     expect((approved.json() as { data: { approved: boolean } }).data.approved).toBe(true);
+    const cloned = await send(operations, 'POST', `/campaigns/${id}/clone`, { name: 'Copied by Operations' }, 'operations-clone');
+    expect(cloned.statusCode, cloned.body).toBe(201);
+
+    // It creates its own campaign on either inbox.
+    for (const [connectionId, key] of [[ownInbox, 'operations-own'], [api.connectionId, 'operations-elsewhere-own']] as const) {
+      const created = await send(operations, 'POST', '/campaigns', draft(api, { name: `Operations ${key}`, connectionId }), key);
+      expect(created.statusCode, created.body).toBe(201);
+    }
+
+    // Launch and control are checked as permissions, not as inbox scope: any
+    // refusal now comes from the campaign's state, never `permission_denied`.
+    for (const response of [
+      await send(operations, 'POST', `/campaigns/${dataOf(cloned).id}/launch`, { mode: 'now' }, 'operations-launch'),
+      await send(operations, 'POST', `/campaigns/${dataOf(cloned).id}/control`, { action: 'cancel' }),
+    ]) {
+      expect(response.json(), response.body).not.toMatchObject({ error: { code: 'permission_denied' } });
+    }
+
+    // An Operations member with no inbox at all can still run campaigns.
+    const unscoped = await member(api, 'operations-unscoped@campaign.test', 'operations', []);
+    const unscopedCreate = await send(unscoped, 'POST', '/campaigns', draft(api, { name: 'Unscoped Operations broadcast' }), 'operations-unscoped');
+    expect(unscopedCreate.statusCode, unscopedCreate.body).toBe(201);
   });
 
   it('routes imported lead owners and shows accepted outreach before and after customer replies', async () => {

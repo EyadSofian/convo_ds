@@ -2,7 +2,7 @@ import { requireTemplateAccess, templateAccessPredicate } from '../channels/temp
 import type { Principal } from '@convo/domain';
 import { Inject, Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { bindingsComplete, defineWhatsAppTemplate, filterFromConditions, nextScheduledAt, parseTemplateBindings, type AutomationStep, type AutomationWorkflow, type ConditionDocument, type PermissionKey, type ScheduleDefinition, type SqlExecutor } from '@convo/domain';
+import { authorize, bindingsComplete, defineWhatsAppTemplate, filterFromConditions, nextScheduledAt, parseTemplateBindings, type AutomationStep, type AutomationWorkflow, type ConditionDocument, type PermissionKey, type ScheduleDefinition, type SqlExecutor } from '@convo/domain';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
 import type { ApiConfig } from '../config.js';
@@ -24,8 +24,14 @@ export interface AutomationRunsPage { readonly items: readonly unknown[]; readon
 export class AutomationService {
   constructor(@Inject(AuthorizationService) private readonly authorization: AuthorizationService,@Inject(API_CONFIG) private readonly config: ApiConfig) {}
   templates(session: AuthenticatedSession, tenantId: string): Promise<readonly AutomationTemplate[]> { return this.authorization.authorized(session,tenantId,'automation.read',async({sql}) => (await sql.query<AutomationTemplate>(`SELECT key,category,name,description,preset FROM automation_templates WHERE state='active' ORDER BY category,name`)).rows); }
+  /**
+   * The approved templates both the automation builder and the campaign wizard
+   * pick from, so either key opens the list: someone who drafts campaigns but
+   * never touches automations (Operations, Campaign Manager) still needs it.
+   */
   whatsappTemplates(session:AuthenticatedSession,tenantId:string):Promise<readonly WhatsAppAutomationTemplate[]>{
-    return this.authorization.authorized(session,tenantId,'automation.read',async({sql,principal})=>{
+    return this.authorization.withPrincipal(session,tenantId,async({sql,principal})=>{
+      if (!authorize(principal,'automation.read').allowed) this.authorization.requireResource(principal,'campaign.draft',{});
       const values: unknown[] = [];
       const access = templateAccessPredicate(principal, (value) => { values.push(value); return `$${values.length}`; });
       return (await sql.query<WhatsAppAutomationTemplate>(`SELECT id::text,connection_id::text AS "connectionId",provider_template_id AS "providerTemplateId",template_name AS "templateName",language,category,status,components,variables,last_synced_at::text AS "lastSyncedAt" FROM whatsapp_templates WHERE status='approved' AND ${access} ORDER BY lower(template_name),language,id`,values)).rows;
